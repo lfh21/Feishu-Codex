@@ -6,8 +6,32 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from bridge.codex import Problem, Task, messages, unfinished
+from bridge.codex import Problem, Rpc, Task, messages, unfinished
 from bridge.server import Desk, make_app
+
+
+def test_other_invalid_request_is_not_writer_error(tmp_path):
+    async def flow():
+        rpc = Rpc(tmp_path)
+        rpc.reader = SimpleNamespace(done=lambda: False)
+
+        async def send(req):
+            rpc.pending[req["id"]].set_result(
+                {
+                    "error": {
+                        "code": -32600,
+                        "message": "invalid request: private details",
+                    }
+                }
+            )
+
+        rpc._send = send
+        with pytest.raises(Problem) as caught:
+            await rpc.call("thread/resume", threadId="test")
+        text = str(caught.value)
+        assert "未提交" in text and "private" not in text and "正被" not in text
+
+    asyncio.run(flow())
 
 
 def test_private_history_filtered():

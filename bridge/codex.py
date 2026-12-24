@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .writer import BUSY
+
 
 class Problem(Exception):
     """Safe, user-facing error."""
@@ -117,6 +119,16 @@ class Rpc:
             self.pending.pop(key, None)
         if "error" in reply:
             code = reply["error"].get("code")
+            if method == "thread/resume" and code == -32600:
+                # This code covers unrelated request errors too. Never relay raw RPC details.
+                if (
+                    "already has an active writer"
+                    in str(reply["error"].get("message", "")).lower()
+                ):
+                    raise Problem(BUSY)
+                raise Problem(
+                    "Codex 拒绝恢复原对话（-32600）。消息未提交。请用 /status 检查占用，并在电脑核对当前对话。"
+                )
             raise Problem(
                 f"Codex {method} 失败（{code}），请检查 CLI 版本、账号和模型配置。"
             )
@@ -202,7 +214,9 @@ class Task:
             if thread["id"] != self.tid or Path(thread["cwd"]).resolve() != cwd:
                 raise Problem("会话与工作区不匹配，已拒绝发送。")
             if unfinished(await history(rpc, self.tid, 1)):
-                raise Problem("该对话可能仍在桌面端运行，请等它结束后再发送。")
+                raise Problem(
+                    "原对话仍有未结束的任务。本条消息未提交，请等任务结束后发 /status 检查占用，再手动重发。"
+                )
             resumed = await rpc.call(
                 "thread/resume",
                 threadId=self.tid,

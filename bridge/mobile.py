@@ -8,6 +8,7 @@ from datetime import datetime
 from .codex import Problem, messages
 from .controls import effort_name, usage_lines
 from .library import page_of_turns
+from .writer import writer_status
 
 SIZE = 6
 
@@ -100,10 +101,11 @@ class Mobile:
         controls = desk.controls
         tid = desk.tid
         windows = await controls.quota(refresh)
+        busy = await writer_status(tid) if not desk.job else None
         if tid != desk.tid:
             raise Problem("会话已切换，请重新发送 /home。")
         item = desk.find(tid) or {}
-        status = "运行中" if desk.job else "空闲"
+        status = "运行中" if desk.job else "原对话被占用" if busy else "羽研空闲"
         mode = (
             "已归档"
             if item.get("archived")
@@ -112,6 +114,8 @@ class Mobile:
         project = desk.project_name(item)
         name = desk.name if item.get("named", True) else "未命名对话"
         lines = [f"{project}  /  {name}", controls.summary(), *usage_lines(windows)]
+        if busy and not desk.job and not item.get("archived"):
+            lines.append("请先在电脑上关闭这条对话，发送 /status 检查占用后再发消息。")
         if notice:
             lines.append(notice)
         lines.append("/projects 项目  ·  /threads 对话  ·  /history 历史")

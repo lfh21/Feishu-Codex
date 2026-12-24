@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .codex import Problem
 from .mobile import Mobile
+from .writer import RELEASE, writer_status
 
 
 class Feishu:
@@ -148,13 +149,28 @@ class Feishu:
             elif text.startswith("/") and await self.mobile.handle(text):
                 return
             elif text == "/status":
+                tid = desk.tid
+                if desk.job:
+                    status = "羽研任务运行中"
+                else:
+                    busy = await writer_status(tid)
+                    if uid != self.owner:
+                        return
+                    if tid != desk.tid:
+                        raise Problem("对话已切换，请重新发送 /status。")
+                    if busy:
+                        status = "原对话被占用\n" + RELEASE
+                    elif busy is False:
+                        status = "空闲 · 未检测到其他进程占用"
+                    else:
+                        status = "羽研空闲 · 无法确认桌面端占用"
                 callback = (
                     f"最近收到卡片点击 · {self.last_click}（电脑时间）"
                     if self.last_click
                     else "本次绑定尚未收到卡片点击。若已点击，请检查回调配置 card.action.trigger。"
                 )
                 self.reply(
-                    f"{desk.project_name(desk.find(desk.tid) or {})} / {desk.name} · {'运行中' if desk.job else '空闲'} · "
+                    f"{desk.project_name(desk.find(desk.tid) or {})} / {desk.name} · {status}\n"
                     f"{'允许工作区写入' if desk.write else '只读沙箱'}\n{desk.controls.summary()}\n{callback}\n/home 打开控制面板"
                 )
             elif text == "/stop":
@@ -181,11 +197,11 @@ class Feishu:
     def submit(self, text):
         self.desk.start(text, "飞书")
         self.reply(
-            "已收到 · "
+            "正在连接原对话 · "
             + self.desk.name
             + "\n"
             + self.desk.controls.summary()
-            + "\n完成后将回复到此私聊。"
+            + "\n提交成功后将在此回复结果。"
         )
 
 

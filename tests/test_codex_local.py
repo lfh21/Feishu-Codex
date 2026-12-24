@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import shutil
 import threading
 import time
@@ -114,6 +115,26 @@ stream_max_retries = 0
                 "gpt-5.4-mini": {"label": "Mini", "levels": ["high"], "default": "high"}
             }
             desk.controls.apply(tid, "gpt-5.4-mini", "high")
+            if not workspace_write:
+                # A second app server keeps the original thread loaded but idle.
+                async with Rpc(cwd) as writer:
+                    await writer.call(
+                        "thread/resume",
+                        threadId=tid,
+                        excludeTurns=True,
+                        sandbox="read-only",
+                        approvalPolicy="on-request",
+                    )
+                    await incoming("om_busy_status", "/status")
+                    if os.name == "nt":
+                        assert "原对话被占用" in replies[-1]
+                    await incoming("om_busy", "第二条消息")
+                    await asyncio.wait_for(desk.runner, 25)
+                    assert "未提交、未排队" in replies[-1]
+                    assert desk.tid == tid and len(server.observed) == 1
+                await incoming("om_free_status", "/status")
+                if os.name == "nt":
+                    assert "未检测到其他进程占用" in replies[-1]
             await incoming("om_2", "第二条消息")
             await asyncio.wait_for(desk.runner, 25)
             assert replies[-1] == "offline response"
