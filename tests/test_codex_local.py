@@ -1,0 +1,117 @@
+"""Real CLI, disposable CODEX_HOME, local fixed Responses fixture, no model credentials."""
+
+import asyncio
+import json
+import shutil
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from bridge.codex import Rpc, history, messages
+from bridge.server import Desk
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        uid = "resp_" + uuid.uuid4().hex
+
+        def event(t, **data):
+            s = json.dumps({"type": t, **data})
+            self.wfile.write(("event: " + t + "\ndata: " + s + "\n\n").encode())
+
+        event("response.created", response={"id": uid})
+        event(
+            "response.output_item.done",
+            item={
+                "type": "message",
+                "id": "msg_" + uid,
+                "role": "assistant",
+                "phase": "final_answer",
+                "content": [{"type": "output_text", "text": "offline response"}],
+            },
+        )
+        event(
+            "response.completed",
+            response={"id": uid, "status": "completed", "output": []},
+        )
+
+
+@pytest.mark.skipif(not shutil.which("codex"), reason="requires Codex CLI")
+def test_resume(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path.resolve()))
+
+    async def flow():
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        home = tmp_path.resolve()
+        cwd = home / "repo"
+        cwd.mkdir()
+        (home / "config.toml").write_text(f"""model = "gpt-5.4"
+model_provider = "offline"
+[model_providers.offline]
+name = "Local test"
+base_url = "http://127.0.0.1:{server.server_port}/v1"
+wire_api = "responses"
+request_max_retries = 0
+stream_max_retries = 0
+""")
+        async with Rpc(cwd) as rpc:
+            r = await rpc.call(
+                "thread/start",
+                cwd=str(cwd),
+                sandbox="read-only",
+                approvalPolicy="on-request",
+            )
+            assert r["sandbox"]["type"] == "readOnly"
+            tid = r["thread"]["id"]
+            await rpc.call(
+                "turn/start", threadId=tid, input=[{"type": "text", "text": "First"}]
+            )
+            while True:
+                event = await asyncio.wait_for(rpc.events.get(), 12)
+                if event["method"] == "error":
+                    print(event["params"]["error"]["message"][:160])
+                if event["method"] == "turn/completed":
+                    assert event["params"]["turn"]["status"] == "completed"
+                    break
+        desk = Desk(cwd, tid)
+        replies = []
+        await desk.catalog()
+        try:
+            desk.bot.state = "online"
+            desk.bot.reply = replies.append
+
+            def incoming(mid, text):
+                return desk.bot.incoming(
+                    {
+                        "mid": mid,
+                        "sender": "ou_test",
+                        "text": text,
+                        "at": int(time.time() * 1000),
+                    }
+                )
+
+            await incoming("om_bind", "/bind " + desk.bot.pair())
+            await incoming("om_2", "第二条消息")
+            await asyncio.wait_for(desk.runner, 25)
+            assert replies[-1] == "offline response"
+        finally:
+            await desk.close()
+        async with Rpc(cwd) as rpc:
+            data = await history(rpc, tid)
+            assert [i["text"] for i in messages(data)] == [
+                "First",
+                "offline response",
+                "第二条消息",
+                "offline response",
+            ]
+        server.shutdown()
+
+    asyncio.run(flow())

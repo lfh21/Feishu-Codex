@@ -1,0 +1,280 @@
+"""One stdio transport per writer. Never fall back to --last or start a new thread."""
+
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+
+class Problem(Exception):
+    """Safe, user-facing error."""
+
+
+class Rpc:
+    def __init__(self, cwd):
+        self.cwd = cwd
+        self.process = None
+        self.serial = 0
+        self.events = asyncio.Queue()
+        self.pending = {}
+
+    async def __aenter__(self):
+        exe = shutil.which("codex")
+        if not exe:
+            raise Problem("未找到 Codex CLI，请先安装并登录。")
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("CODEX_THREAD_ID", "FEISHU_APP_SECRET", "LARK_APP_SECRET")
+        }
+        self.process = await asyncio.create_subprocess_exec(
+            exe,
+            "app-server",
+            cwd=self.cwd,
+            env=env,
+            limit=64 * 1024 * 1024,
+            stdin=-1,
+            stdout=-1,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self.reader = asyncio.create_task(self._read())
+        try:
+            await self.call(
+                "initialize", clientInfo={"name": "feishu_codex", "version": "0.1.0"}
+            )
+            await self._send({"method": "initialized", "params": {}})
+            return self
+        except BaseException:
+            await self.close()
+            raise
+
+    async def __aexit__(self, *args):
+        await self.close()
+
+    async def close(self):
+        self.process.stdin.close()
+        try:
+            await asyncio.wait_for(self.process.wait(), 3)
+        except TimeoutError:
+            self.process.kill()
+            await self.process.wait()
+        self.reader.cancel()
+        await asyncio.gather(self.reader, return_exceptions=True)
+
+    async def _send(self, msg):
+        self.process.stdin.write(json.dumps(msg, ensure_ascii=False).encode() + b"\n")
+        await self.process.stdin.drain()
+
+    async def _read(self):
+        try:
+            while line := await self.process.stdout.readline():
+                msg = json.loads(line)
+                if "id" not in msg:
+                    if msg.get("method") in ("item/completed", "turn/completed"):
+                        self.events.put_nowait(msg)
+                elif "method" in msg:
+                    # Never auto-grant any server-initiated permission or request.
+                    if msg["method"] in (
+                        "item/commandExecution/requestApproval",
+                        "item/fileChange/requestApproval",
+                    ):
+                        answer = {"result": {"decision": "decline"}}
+                    else:
+                        answer = {
+                            "error": {
+                                "code": -32601,
+                                "message": "Denied by local bridge",
+                            }
+                        }
+                    await self._send({"id": msg["id"], **answer})
+                elif (future := self.pending.get(msg["id"])) and not future.done():
+                    future.set_result(msg)
+        except (ValueError, OSError):
+            pass
+        finally:
+            self.events.put_nowait(None)
+            for future in self.pending.values():
+                if not future.done():
+                    future.set_exception(
+                        Problem("Codex 连接已关闭，请检查 CLI 和登录状态。")
+                    )
+
+    async def call(self, method, **params):
+        self.serial += 1
+        key = self.serial
+        future = self.pending[key] = asyncio.get_running_loop().create_future()
+        try:
+            if self.reader.done():
+                raise Problem("Codex 已断开，请重新加载。")
+            await self._send({"id": key, "method": method, "params": params})
+            reply = await asyncio.wait_for(future, 35)
+        finally:
+            self.pending.pop(key, None)
+        if "error" in reply:
+            code = reply["error"].get("code")
+            raise Problem(
+                f"Codex {method} 失败（{code}），请检查 CLI 版本、账号和模型配置。"
+            )
+        return reply["result"]
+
+
+def messages(turns):
+    """Only user text and finished public answers. No tool payloads or intermediate text."""
+    result = []
+    for turn in reversed(turns):
+        for item in turn["items"]:
+            if item["type"] == "userMessage":
+                text = "\n".join(
+                    c["text"] for c in item["content"] if c["type"] == "text"
+                )
+                role = "user"
+            elif (
+                turn["status"] == "completed"
+                and item["type"] == "agentMessage"
+                and item.get("phase") == "final_answer"
+            ):
+                text, role = item["text"], "assistant"
+            else:
+                continue
+            if text.strip():
+                result.append(
+                    {
+                        "role": role,
+                        "text": text,
+                        "time": turn.get(
+                            "startedAt" if role == "user" else "completedAt"
+                        ),
+                    }
+                )
+    return result
+
+
+def unfinished(turns):
+    if not turns:
+        return False
+    last = turns[0]
+    return last["status"] == "inProgress" or (
+        last["status"] == "interrupted" and last.get("completedAt") is None
+    )
+
+
+def title(thread):
+    return (thread.get("name") or thread.get("preview") or "未命名对话").splitlines()[
+        0
+    ][:64]
+
+
+async def threads(rpc, cwd):
+    data = await rpc.call(
+        "thread/list", cwd=str(cwd), currentAccountOnly=True, limit=40
+    )
+    return [
+        {"id": t["id"], "title": title(t), "time": t["updatedAt"]}
+        for t in data["data"]
+        if Path(t["cwd"]).resolve() == cwd
+    ]
+
+
+async def history(rpc, tid, limit=12):
+    return (
+        await rpc.call(
+            "thread/turns/list",
+            threadId=tid,
+            limit=limit,
+            itemsView="summary",
+            sortDirection="desc",
+        )
+    )["data"]
+
+
+class Task:
+    def __init__(self, tid, prompt, source, write=False):
+        self.tid, self.prompt, self.source = tid, prompt, source
+        self.write = write
+        self.preview = ""
+        self.turn = self.rpc = None
+        self.stopped = False
+
+    async def stop(self):
+        self.stopped = True
+        if self.turn and self.rpc:
+            await self.rpc.call("turn/interrupt", threadId=self.tid, turnId=self.turn)
+
+    async def run(self, cwd):
+        async with Rpc(cwd) as rpc:
+            self.rpc = rpc
+            thread = (await rpc.call("thread/read", threadId=self.tid))["thread"]
+            if thread["id"] != self.tid or Path(thread["cwd"]).resolve() != cwd:
+                raise Problem("会话与工作区不匹配，已拒绝发送。")
+            if unfinished(await history(rpc, self.tid, 1)):
+                raise Problem("该对话可能仍在桌面端运行，请等它结束后再发送。")
+            resumed = await rpc.call(
+                "thread/resume",
+                threadId=self.tid,
+                excludeTurns=True,
+                sandbox="workspace-write" if self.write else "read-only",
+                approvalPolicy="on-request",
+            )
+            expected = "workspaceWrite" if self.write else "readOnly"
+            if (
+                resumed["thread"]["id"] != self.tid
+                or Path(resumed["cwd"]).resolve() != cwd
+                or resumed["sandbox"]["type"] != expected
+                or resumed["sandbox"].get("networkAccess", False)
+                or resumed["approvalPolicy"] != "on-request"
+            ):
+                raise Problem("Codex 未应用预期的权限策略，已停止。")
+            if self.stopped:
+                raise Problem("已停止。")
+            response = await rpc.call(
+                "turn/start",
+                threadId=self.tid,
+                input=[{"type": "text", "text": self.prompt}],
+            )
+            self.turn = response["turn"]["id"]
+            if self.stopped:
+                await self.stop()
+            final = []
+            while True:
+                event = await rpc.events.get()
+                if event is None:
+                    raise Problem("连接中断，请在桌面核对任务结果。")
+                method, params = event["method"], event.get("params", {})
+                if params.get("threadId") != self.tid:
+                    continue
+                if method == "turn/completed" and params["turn"]["id"] == self.turn:
+                    if params["turn"]["status"] != "completed":
+                        raise Problem(
+                            "任务已停止。"
+                            if self.stopped
+                            else "任务未完成，请在桌面检查。"
+                        )
+                    if not final:
+                        turns = await history(rpc, self.tid, 2)
+                        final = [
+                            m["text"]
+                            for m in messages(
+                                [t for t in turns if t["id"] == self.turn]
+                            )
+                            if m["role"] == "assistant"
+                        ]
+                    if not final:
+                        raise Problem("未取得最终文本，请在 Codex 查看结果。")
+                    return "\n\n".join(final)
+                if params.get("turnId") != self.turn:
+                    continue
+                if method == "item/completed":
+                    item = params["item"]
+                    if (
+                        item["type"] == "agentMessage"
+                        and item.get("phase") == "final_answer"
+                    ):
+                        final.append(item["text"])
+                    elif (
+                        item["type"] == "agentMessage"
+                        and item.get("phase") == "commentary"
+                    ):
+                        self.preview = item["text"][:300]

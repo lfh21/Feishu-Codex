@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env*
+.local/
+*.log
+*.sqlite*
+*.db
+playwright-report/
+.DS_Store
+.ruff_cache/

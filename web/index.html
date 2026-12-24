@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>羽研 · 飞书科研助手</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="/wing.svg" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <div id="veil" hidden></div>
+    <aside id="sidebar">
+      <div class="logo">
+        <img src="/wing.svg" alt="" width="38" /><b>羽研</b><span>科研助手</span
+        ><button
+          class="mobile icon"
+          data-act="menu"
+          aria-label="关闭侧栏"
+          data-i="close"
+        ></button>
+      </div>
+      <button class="setup" data-act="setup">
+        <i data-i="link"></i><span id="setupLabel">接入飞书</span
+        ><i data-i="right"></i>
+      </button>
+      <label class="search"
+        ><i data-i="search"></i
+        ><input id="filter" placeholder="搜索对话" aria-label="搜索对话" /><kbd
+          >/</kbd
+        ></label
+      >
+      <div class="label">工作区对话 <span id="count"></span></div>
+      <nav id="list"></nav>
+      <div class="bottom">
+        <button data-act="help">
+          <i data-i="book"></i>使用指南<i data-i="right"></i>
+        </button>
+        <div class="device">
+          <div class="pc"><i data-i="pc"></i></div>
+          <div><b id="host">本机</b><small id="cwd"></small></div>
+          <i class="dot"></i>
+        </div>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <button
+          class="mobile icon"
+          data-act="menu"
+          aria-label="打开对话列表"
+          data-i="menu"
+        ></button>
+        <div class="crumb"><i data-i="panel"></i>对话工作台</div>
+        <div class="status" id="connection">连接中</div>
+        <button id="channel" data-act="setup">
+          <i data-i="link"></i><span>飞书未接入</span>
+        </button>
+        <button
+          class="icon"
+          data-i="refresh"
+          data-act="reload"
+          title="刷新会话"
+          aria-label="刷新会话"
+        ></button>
+      </header>
+      <section class="canvas">
+        <div class="hero">
+          <svg
+            id="terrain"
+            viewBox="0 0 520 145"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          ></svg>
+          <div class="eyebrow">
+            <span></span> CODEX <strong>/</strong> 当前对话
+          </div>
+          <h1 id="name">正在读取本地会话…</h1>
+          <div class="meta"><i data-i="folder"></i><span id="path"></span></div>
+        </div>
+        <div id="stream" tabindex="0" aria-label="对话历史">
+          <div id="history"></div>
+          <div id="live" aria-live="polite"></div>
+        </div>
+        <footer>
+          <div class="chips">
+            <button data-prompt="/progress">
+              <i data-i="chart"></i>总结进展
+            </button>
+            <button data-prompt="/check"><i data-i="pulse"></i>检查异常</button>
+            <button data-prompt="/plan"><i data-i="scope"></i>规划实验</button>
+          </div>
+          <form id="compose">
+            <textarea
+              id="prompt"
+              placeholder="给 Codex 发消息，继续当前研究…"
+              rows="2"
+              maxlength="8000"
+              aria-label="给 Codex 发消息"
+            ></textarea>
+            <div class="tools">
+              <button id="mode" type="button" data-act="mode">
+                <i data-i="shield"></i><span>只读沙箱</span
+                ><i data-i="down"></i>
+              </button>
+              <small>Enter 发送 · Shift + Enter 换行</small>
+              <button
+                id="send"
+                aria-label="发送"
+                disabled
+                data-i="send"
+              ></button>
+            </div>
+          </form>
+        </footer>
+      </section>
+    </main>
+    <dialog id="setup">
+      <div class="dialogHead">
+        <h2>接入飞书</h2>
+        <button
+          class="icon"
+          data-act="close"
+          data-i="close"
+          aria-label="关闭"
+        ></button>
+      </div>
+      <p class="intro">
+        在安卓飞书私聊机器人，继续电脑上的这条对话。请保持电脑联网、清醒，且本程序持续运行。
+      </p>
+      <div class="target">
+        <i data-i="chat"></i><b id="target"></b><span id="botState"></span>
+      </div>
+      <section class="step">
+        <em>1</em>
+        <h3>创建企业自建应用</h3>
+        <p>
+          进入
+          <a href="https://open.feishu.cn/app" target="_blank" rel="noreferrer"
+            >飞书开发者后台 ↗</a
+          >，创建企业自建应用「羽研」，在「添加应用能力」中添加机器人。在「权限管理」开通以下应用身份权限。
+        </p>
+        <code>im:message.p2p_msg:readonly</code>
+        <code>im:message:send_as_bot</code>
+      </section>
+      <section class="step">
+        <em>2</em>
+        <h3>建立长连接</h3>
+        <p>
+          在「凭证与基础信息」中复制凭证。仅在本机进程内使用，重启需要重新填写，切勿发送到聊天中。
+        </p>
+        <form id="auth" autocomplete="off">
+          <label>App ID<input id="appId" required placeholder="cli_…" /></label>
+          <label
+            >App Secret<input
+              id="secret"
+              type="password"
+              autocomplete="new-password"
+              required
+              placeholder="输入应用密钥"
+          /></label>
+          <button class="primary" id="connect">连接飞书</button>
+        </form>
+        <button data-act="disconnect" id="disconnect" hidden>
+          断开连接并解除绑定
+        </button>
+        <p id="warning" role="status"></p>
+      </section>
+      <section class="step">
+        <em>3</em>
+        <h3>订阅消息并发布</h3>
+        <p>
+          连接成功后，在「事件与回调 →
+          事件配置」选择「使用长连接接收事件」并保存，添加「接收消息」<code>im.message.receive_v1</code>。在「版本管理与发布」创建版本，可用范围仅选自己，提交发布并等待生效。
+        </p>
+      </section>
+      <section class="step">
+        <em>4</em>
+        <h3>绑定你的安卓飞书</h3>
+        <p>
+          打开手机飞书，搜索应用名称，向机器人私聊发送下方完整指令。绑定后可访问当前对话及其项目上下文，勿把指令发给他人。
+        </p>
+        <button id="pair" class="primary" data-act="pair" disabled>
+          生成绑定指令
+        </button>
+        <p id="code"></p>
+      </section>
+    </dialog>
+    <dialog id="help">
+      <div class="dialogHead">
+        <h2>使用指南</h2>
+        <button
+          class="icon"
+          data-act="close"
+          data-i="close"
+          aria-label="关闭"
+        ></button>
+      </div>
+      <h3>如何继续原对话？</h3>
+      <p>
+        在侧栏选中原会话，检查标题和工作目录，再接入飞书。使用同一条 Codex
+        历史记录，请避免与桌面端同时发送。桌面端可能需要重新打开会话才能看到新消息。
+      </p>
+      <h3>飞书私聊指令</h3>
+      <p>
+        直接发送文字即可提问。仅回传从飞书发起的任务结果，工具输出和桌面历史不会主动推送。
+      </p>
+      <dl>
+        <dt>/status</dt>
+        <dd>查看目标会话、任务状态及权限</dd>
+        <dt>/progress</dt>
+        <dd>总结科研进展</dd>
+        <dt>/check</dt>
+        <dd>检查最近实验日志</dd>
+        <dt>/plan</dt>
+        <dd>规划下一步实验</dd>
+        <dt>/stop</dt>
+        <dd>停止当前飞书任务</dd>
+      </dl>
+      <h3>权限与隐私</h3>
+      <p>
+        本机与飞书共用所选沙箱。只读模式仍可能读取敏感文件，插件能力由本机 Codex
+        决定。不要发送密钥、受限数据或未经审查的外部指令。工作区写入模式允许修改项目文件。需要额外审批的操作会被拒绝。
+      </p>
+      <h3>离开电脑前</h3>
+      <p>
+        确保主机不会合盖睡眠。先关掉手机 Wi-Fi，用移动网络私聊发送
+        /status，核对返回的对话标题。网页仅供本机访问。
+      </p>
+      <button class="primary" data-act="setup">打开飞书接入向导</button>
+    </dialog>
+    <dialog id="permissions">
+      <div class="dialogHead">
+        <h2>工作区权限</h2>
+        <button
+          class="icon"
+          data-act="close"
+          data-i="close"
+          aria-label="关闭"
+        ></button>
+      </div>
+      <p>
+        本机与已绑定的飞书账号共用此设置。新选择的对话默认只读。该设置只控制助手发起的任务。
+      </p>
+      <button class="choice" data-act="read">
+        <i data-i="shield"></i>
+        <div>
+          <b>只读沙箱 · 推荐</b>
+          <p>阅读代码、分析日志、规划实验。仍可能读取敏感信息。</p>
+        </div>
+      </button>
+      <button class="choice" data-act="write">
+        <i data-i="edit"></i>
+        <div>
+          <b>允许工作区写入</b>
+          <p>
+            允许 Codex
+            修改或删除工作区文件。仅在信任已绑定账号及输入内容时启用。
+          </p>
+        </div>
+      </button>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>
