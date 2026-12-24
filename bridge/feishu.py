@@ -7,11 +7,13 @@ import time
 from pathlib import Path
 
 from .codex import Problem
+from .mobile import Mobile
 
 
 class Feishu:
     def __init__(self, desk):
         self.desk = desk
+        self.mobile = Mobile(self)
         self.state = "off"
         self.owner = self.code = None
         self.expiry = self.tries = 0
@@ -42,6 +44,7 @@ class Feishu:
         self.write(to=self.owner, text=text)
 
     async def disconnect(self):
+        self.mobile.reset()
         self.owner = self.code = None
         self.state, self.warning = "off", ""
         child, self.child = self.child, None
@@ -64,7 +67,7 @@ class Feishu:
                     self.warning = (
                         f"飞书回复失败（{evt['code']}），请检查发消息权限和网络。"
                     )
-                elif kind == "message":
+                elif kind in ("message", "choice"):
                     try:
                         await self.incoming(evt)
                     except (KeyError, TypeError, ValueError, AttributeError):
@@ -87,7 +90,10 @@ class Feishu:
 
     async def incoming(self, evt):
         now = time.time()
-        uid, mid, text = evt["sender"], evt["mid"], evt["text"].strip()
+        uid, mid, text = evt["sender"], evt["mid"], evt.get("text", "").strip()
+        choice = evt.get("kind") == "choice"
+        if choice:
+            text = "/button"
         sent = int(evt["at"]) / 1000
         if not uid or not text or not mid or abs(now - sent) > 300:
             return
@@ -106,20 +112,27 @@ class Feishu:
             self.tries -= 1
             if secrets.compare_digest(text[6:].strip().encode(), self.code.encode()):
                 self.owner, self.code = uid, None
+                self.mobile.reset()
                 self.paired_at = sent
                 self.reply(
                     "绑定成功 · "
                     + self.desk.name
-                    + "\n直接发文字提问，发送 /help 查看指令。"
+                    + "\n发送 /projects 查看项目，/threads 查看对话，/history 阅读历史。\n直接发文字提问，发送 /help 查看指令。"
                 )
+                if self.child and self.desk.projects:
+                    self.mobile.show_projects()
             return
         if uid != self.owner or sent < self.paired_at:
             return
         desk = self.desk
         try:
-            if text == "/status":
+            if choice:
+                await self.mobile.choose(evt["key"], evt["nonce"])
+            elif text.startswith("/") and await self.mobile.handle(text):
+                return
+            elif text == "/status":
                 self.reply(
-                    f"{desk.name} · {'运行中' if desk.job else '空闲'} · "
+                    f"{desk.project_name(desk.find(desk.tid) or {})} / {desk.name} · {'运行中' if desk.job else '空闲'} · "
                     f"{'允许工作区写入' if desk.write else '只读沙箱'}"
                 )
             elif text == "/stop":
@@ -131,7 +144,7 @@ class Feishu:
                 self.submit(QUICK[text])
             elif text.startswith("/"):
                 self.reply(
-                    "直接发送问题给 Codex\n/status 查看会话与权限\n/stop 停止飞书任务\n"
+                    "直接发文字给 Codex\n/projects 浏览项目 · /threads 全部对话\n/选 1 选择编号 · /next 下一页 · /prev 上一页\n/search 关键词 · /archive 归档\n/history 阅读历史 · /more 继续\n/status 查看会话与权限\n/stop 停止飞书任务\n"
                     "/progress 总结进展\n/check 检查实验异常\n/plan 建议下一步"
                 )
             else:

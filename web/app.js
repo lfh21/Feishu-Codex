@@ -86,7 +86,7 @@ draw();
 let catalog,
   state = {},
   log,
-  limit = 12,
+  latest = "",
   locked = false,
   timer,
   codeTimer,
@@ -125,36 +125,162 @@ async function api(name, data) {
   if (!res.ok) throw Error(body.detail || "请求失败");
   return body;
 }
+let view = "grouped",
+  organizedTid = null;
+const expanded = new Set(),
+  drafts = new Map();
+const current = () => catalog?.threads.find((t) => t.id === state.thread);
+const projectTitle = (t) =>
+  catalog.projects.find((p) => p.id === t?.project)?.name || "未归类";
+function row(t, grouped) {
+  const btn = node(
+    "button",
+    "thread" + (t.id === state.thread ? " active" : ""),
+  );
+  btn.innerHTML = icon("chat");
+  const label = node("div", "threadName");
+  label.append(node("span", "", t.title));
+  const day = new Date(t.time * 1000).toLocaleDateString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+  });
+  if (!grouped)
+    label.append(
+      node(
+        "small",
+        "",
+        (t.archived ? "归档 · " : "") + projectTitle(t) + " · " + day,
+      ),
+    );
+  btn.append(label);
+  btn.title = t.title + " · " + t.cwd;
+  btn.onclick = () =>
+    guard(async () => {
+      if (state.thread !== t.id) {
+        if (
+          state.bound &&
+          !confirm(
+            "飞书也将切换到「" + t.title + "」，权限将恢复只读。是否继续？",
+          )
+        )
+          return;
+        await api("settings", {
+          thread: t.id,
+          write: false,
+          confirm: state.bound,
+        });
+        await sync(true);
+      }
+      menu(false);
+    });
+  return btn;
+}
 function renderList() {
   const filter = $("filter").value.trim().toLowerCase();
   const entries = catalog.threads.filter((t) =>
-    t.title.toLowerCase().includes(filter),
+    filter
+      ? (t.title + " " + projectTitle(t)).toLowerCase().includes(filter)
+      : t.archived === (view === "archive"),
   );
-  $("count").textContent = entries.length;
-  $("list").replaceChildren();
-  entries.forEach((t) => {
-    const btn = node("button", t.id === state.thread ? "active" : "");
-    btn.innerHTML = icon("chat");
-    btn.append(node("span", "", t.title));
-    btn.title = t.title;
-    btn.onclick = () =>
-      guard(async () => {
-        if (state.thread !== t.id) {
-          await api("settings", { thread: t.id, write: false });
-          limit = 12;
-          log = null;
-          $("prompt").value = "";
-          await sync(true);
-        }
-        menu(false);
-      });
-    $("list").append(btn);
-  });
-  if (!entries.length)
-    $("list").append(
-      node("p", "note", filter ? "未找到相关对话" : "此目录没有 Codex 会话"),
-    );
+  const grouped = view === "grouped" && !filter;
+  for (const btn of $("views").children)
+    btn.classList.toggle("chosen", !filter && btn.dataset.view === view);
+  $("caption").textContent = filter
+    ? "搜索结果"
+    : grouped
+      ? "本机项目"
+      : view === "all"
+        ? "全部对话"
+        : "已归档";
+  $("count").textContent = entries.length + " 条";
+  $("addProject").hidden = !grouped;
+  const list = $("list");
+  list.replaceChildren();
+  if (grouped) {
+    for (const p of catalog.projects) {
+      const items = entries.filter((t) => t.project === p.id),
+        open = expanded.has(p.id);
+      const head = node("button", "group");
+      head.innerHTML = icon(open ? "down" : "right") + icon("folder");
+      head.setAttribute("aria-expanded", open);
+      head.title = p.roots.join(" · ") || p.name;
+      head.append(node("span", "", p.name), node("small", "", items.length));
+      head.onclick = () => {
+        if (open) expanded.delete(p.id);
+        else expanded.add(p.id);
+        renderList();
+      };
+      list.append(head);
+      if (open) {
+        const box = node("div", "branches");
+        items.forEach((t) => box.append(row(t, true)));
+        if (!items.length) box.append(node("small", "empty", "暂无对话"));
+        list.append(box);
+      }
+    }
+  } else {
+    entries.forEach((t) => list.append(row(t, false)));
+    if (!entries.length)
+      list.append(node("p", "note", filter ? "未找到相关对话" : "暂无对话"));
+  }
 }
+for (const btn of $("views").children)
+  btn.onclick = () => {
+    if (!catalog) return;
+    $("filter").value = "";
+    view = btn.dataset.view;
+    renderList();
+  };
+function organize(create) {
+  if (!catalog) return;
+  organizedTid = state.thread;
+  $("organizeTitle").textContent = create ? "新建 Codex 项目" : "移动到项目";
+  $("newFields").hidden = $("newFields").disabled = !create;
+  $("moveFields").hidden = $("moveFields").disabled = create;
+  $("saveProject").textContent = create ? "创建项目" : "确认移动";
+  $("newName").value = "";
+  $("newRoot").value = state.cwd || "";
+  if (!create) {
+    const t = current();
+    if (!t) return;
+    $("moveInfo").textContent =
+      projectTitle(t) + " / " + t.title + " · " + t.cwd;
+    $("destination").replaceChildren(new Option("选择项目", ""));
+    for (const p of catalog.projects)
+      if (p.id !== "other" && p.id !== t.project)
+        $("destination").append(new Option(p.name, p.id));
+  }
+  openDialog("organize");
+}
+$("projectForm").onsubmit = (e) => {
+  e.preventDefault();
+  guard(async () => {
+    $("saveProject").disabled = true;
+    try {
+      let id = $("destination").value;
+      if (!$("newFields").disabled) {
+        id = (
+          await api("project", {
+            name: $("newName").value,
+            root: $("newRoot").value,
+          })
+        ).id;
+      } else {
+        if (organizedTid !== state.thread)
+          throw Error("对话已切换，请重新选择。");
+        await api("move", { thread: organizedTid, project: id });
+      }
+      view = "grouped";
+      $("filter").value = "";
+      expanded.add(id);
+      openDialog();
+      await reload();
+      notify("已更新 Codex 项目");
+    } finally {
+      $("saveProject").disabled = false;
+    }
+  });
+};
 function inline(el, text) {
   for (const token of text.split(
     /(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*\n]+\*\*|\x60[^\x60]+\x60)/g,
@@ -262,12 +388,26 @@ function renderLog(older = false) {
     oldHeight = s.scrollHeight,
     top = s.scrollTop;
   box.replaceChildren();
-  if (log?.more) {
+  if (log?.cursor) {
     const btn = node("button", "history", "加载更早消息");
     btn.onclick = () =>
       guard(async () => {
-        limit += 12;
-        await sync(true, true);
+        btn.disabled = true;
+        try {
+          const saved = log,
+            page = await api(
+              "messages?cursor=" + encodeURIComponent(saved.cursor),
+            );
+          if (log !== saved || page.thread !== state.thread) return;
+          log = {
+            ...saved,
+            messages: [...page.messages, ...saved.messages],
+            cursor: page.cursor,
+          };
+          renderLog(true);
+        } finally {
+          btn.disabled = false;
+        }
       });
     box.append(btn);
   }
@@ -298,7 +438,8 @@ function renderLive() {
 function setButton() {
   const btn = $("send");
   btn.disabled =
-    !state.job && (!log || log.pending || !$("prompt").value.trim());
+    !state.job &&
+    (!log || current()?.archived || log.pending || !$("prompt").value.trim());
   btn.innerHTML = icon(state.job ? "stop" : "send");
   btn.ariaLabel = state.job ? "停止任务" : "发送";
 }
@@ -306,6 +447,17 @@ function renderState() {
   const selected = catalog.threads.find((t) => t.id === state.thread);
   $("name").textContent = $("target").textContent =
     selected?.title || "请选择对话";
+  $("projectName").textContent = selected
+    ? projectTitle(selected) + (selected.archived ? " · 已归档" : "")
+    : "本机";
+  $("path").textContent = $("cwd").textContent = selected?.cwd || state.cwd;
+  $("path").title = state.cwd;
+  $("moveButton").hidden = !selected || selected.archived;
+  $("moveButton").disabled = !!state.job;
+  $("prompt").disabled = $("mode").disabled = !!selected?.archived;
+  $("prompt").placeholder = selected?.archived
+    ? "已归档，仅供浏览"
+    : "给 Codex 发消息，继续当前研究…";
   const bot =
     state.bound && state.feishu === "online"
       ? "已绑定"
@@ -340,11 +492,27 @@ async function sync(force = false, older = false) {
   const seq = ++syncId;
   const next = await api("state");
   if (seq !== syncId) return;
-  if (!catalog.threads.some((t) => t.id === next.thread) && next.thread)
+  if (next.thread && next.thread !== prev.thread && !force)
     catalog = await api("catalog");
+  if (seq !== syncId) return;
   state = next;
   const changed = state.thread !== prev.thread;
-  if (changed) $("code").textContent = "";
+  if (changed) {
+    if (prev.thread) drafts.set(prev.thread, $("prompt").value);
+    $("prompt").value = drafts.get(state.thread) || "";
+    $("code").textContent = "";
+    log = null;
+    latest = "";
+    $("history").replaceChildren();
+    $("live").replaceChildren();
+    $("send").disabled = true;
+    const t = current();
+    if (t) {
+      expanded.add(t.project);
+      view = t.archived ? "archive" : "grouped";
+      $("filter").value = "";
+    }
+  }
   if (changed || force) renderList();
   if (
     state.thread &&
@@ -354,15 +522,12 @@ async function sync(force = false, older = false) {
       (!state.job &&
         (prev.job || log.pending || Date.now() - lastCheck > 15000)))
   ) {
-    const fresh = await api("messages?limit=" + limit);
+    const fresh = await api("messages");
     if (seq !== syncId || fresh.thread !== state.thread) return;
     lastCheck = Date.now();
-    if (
-      force ||
-      changed ||
-      prev.job ||
-      JSON.stringify(fresh) !== JSON.stringify(log)
-    ) {
+    const key = JSON.stringify(fresh);
+    if (force || changed || prev.job || key !== latest) {
+      latest = key;
       log = fresh;
       renderLog(older);
     }
@@ -371,6 +536,7 @@ async function sync(force = false, older = false) {
     renderLog();
   }
   renderState();
+  if (changed || force) bottom();
   if (
     JSON.stringify(prev.job) !== JSON.stringify(state.job) ||
     prev.error !== state.error
@@ -382,7 +548,7 @@ async function sync(force = false, older = false) {
 async function reload() {
   catalog = await api("catalog");
   $("host").textContent = catalog.host;
-  $("cwd").textContent = $("path").textContent = catalog.cwd;
+  if (!catalog.projects) throw Error("请重启工作台服务以使用项目视图。");
   await sync(true);
 }
 async function guard(fn) {
@@ -415,6 +581,8 @@ function openDialog(name) {
 const actions = {
   menu: () => menu($("veil").hidden),
   reload,
+  create: () => organize(true),
+  move: () => organize(false),
   help: () => openDialog("help"),
   close: () => openDialog(),
   setup: () => openDialog("setup"),

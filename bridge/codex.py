@@ -43,7 +43,9 @@ class Rpc:
         self.reader = asyncio.create_task(self._read())
         try:
             await self.call(
-                "initialize", clientInfo={"name": "feishu_codex", "version": "0.1.0"}
+                "initialize",
+                capabilities={"experimentalApi": True},
+                clientInfo={"name": "feishu_codex", "version": "0.1.0"},
             )
             await self._send({"method": "initialized", "params": {}})
             return self
@@ -165,17 +167,6 @@ def title(thread):
     return (thread.get("name") or thread.get("preview") or "未命名对话").splitlines()[
         0
     ][:64]
-
-
-async def threads(rpc, cwd):
-    data = await rpc.call(
-        "thread/list", cwd=str(cwd), currentAccountOnly=True, limit=40
-    )
-    return [
-        {"id": t["id"], "title": title(t), "time": t["updatedAt"]}
-        for t in data["data"]
-        if Path(t["cwd"]).resolve() == cwd
-    ]
 
 
 async def history(rpc, tid, limit=12):

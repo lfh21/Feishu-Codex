@@ -29,11 +29,28 @@
       </button>
       <label class="search"
         ><i data-i="search"></i
-        ><input id="filter" placeholder="搜索对话" aria-label="搜索对话" /><kbd
-          >/</kbd
-        ></label
+        ><input
+          id="filter"
+          placeholder="搜索项目和对话"
+          aria-label="搜索项目和对话"
+        /><kbd>/</kbd></label
       >
-      <div class="label">工作区对话 <span id="count"></span></div>
+      <div class="views" id="views" aria-label="对话视图">
+        <button data-view="grouped" class="chosen">项目</button
+        ><button data-view="all">全部</button
+        ><button data-view="archive">归档</button>
+      </div>
+      <div class="label">
+        <b id="caption">本机项目</b><span id="count"></span>
+        <button
+          data-act="create"
+          id="addProject"
+          title="新建 Codex 项目"
+          aria-label="新建 Codex 项目"
+        >
+          ＋
+        </button>
+      </div>
       <nav id="list"></nav>
       <div class="bottom">
         <button data-act="help">
@@ -76,10 +93,14 @@
             aria-hidden="true"
           ></svg>
           <div class="eyebrow">
-            <span></span> CODEX <strong>/</strong> 当前对话
+            <span></span> CODEX <strong>/</strong>
+            <b id="projectName">当前对话</b>
           </div>
           <h1 id="name">正在读取本地会话…</h1>
-          <div class="meta"><i data-i="folder"></i><span id="path"></span></div>
+          <div class="meta">
+            <i data-i="folder"></i><span id="path"></span
+            ><button id="moveButton" data-act="move">移动到项目</button>
+          </div>
         </div>
         <div id="stream" tabindex="0" aria-label="对话历史">
           <div id="history"></div>
@@ -174,14 +195,17 @@
         <h3>订阅消息并发布</h3>
         <p>
           连接成功后，在「事件与回调 →
-          事件配置」选择「使用长连接接收事件」并保存，添加「接收消息」<code>im.message.receive_v1</code>。在「版本管理与发布」创建版本，可用范围仅选自己，提交发布并等待生效。
+          事件配置」选择「使用长连接接收事件」并保存，添加「接收消息」<code>im.message.receive_v1</code>。如需点击项目卡片，在「回调配置」中选择长连接，添加「卡片回传交互」<code>card.action.trigger</code>。只用文字指令可跳过此回调。创建版本，可用范围仅选自己，提交发布并等待生效。
         </p>
       </section>
       <section class="step">
         <em>4</em>
         <h3>绑定你的安卓飞书</h3>
         <p>
-          打开手机飞书，搜索应用名称，向机器人私聊发送下方完整指令。绑定后可访问当前对话及其项目上下文，勿把指令发给他人。
+          打开手机飞书，搜索应用名称，向机器人私聊发送下方完整指令。绑定账号可以浏览本机当前账号的所有
+          Codex
+          项目、对话及归档，并切换工作台的当前会话。请勿转发指令。绑定后发送
+          /projects 即可开始。
         </p>
         <button id="pair" class="primary" data-act="pair" disabled>
           生成绑定指令
@@ -206,9 +230,23 @@
       </p>
       <h3>飞书私聊指令</h3>
       <p>
+        发送 /projects 打开项目卡片，回复 /选 1
+        进入第一项。先选项目，再选对话。要直接点按钮，请在飞书后台订阅「卡片回传交互」回调并发布。
+      </p>
+      <p>
         直接发送文字即可提问。仅回传从飞书发起的任务结果，工具输出和桌面历史不会主动推送。
       </p>
       <dl>
+        <dt>/projects</dt>
+        <dd>浏览项目，回复 /选 编号 进入</dd>
+        <dt>/threads</dt>
+        <dd>全部未归档对话，/next 和 /prev 翻页</dd>
+        <dt>/archive</dt>
+        <dd>查看归档</dd>
+        <dt>/search 词</dt>
+        <dd>按标题检索全部对话</dd>
+        <dt>/history</dt>
+        <dd>查看当前对话，/more 继续阅读</dd>
         <dt>/status</dt>
         <dd>查看目标会话、任务状态及权限</dd>
         <dt>/progress</dt>
@@ -262,6 +300,38 @@
           </p>
         </div>
       </button>
+    </dialog>
+    <dialog id="organize">
+      <div class="dialogHead">
+        <h2 id="organizeTitle"></h2>
+        <button
+          class="icon"
+          data-act="close"
+          data-i="close"
+          aria-label="关闭"
+        ></button>
+      </div>
+      <form id="projectForm">
+        <fieldset id="newFields">
+          <p>将已有的本地文件夹添加到 Codex 项目列表。不会创建或移动文件。</p>
+          <label
+            >项目名称<input
+              id="newName"
+              placeholder="例如 视觉模型"
+              maxlength="80"
+              required
+          /></label>
+          <label
+            >工作目录<input id="newRoot" placeholder="文件夹绝对路径" required
+          /></label>
+        </fieldset>
+        <fieldset id="moveFields">
+          <p id="moveInfo"></p>
+          <label>目标项目<select id="destination" required></select></label>
+          <p>更新 Codex 的项目归属，保留原对话的执行目录和文件。</p>
+        </fieldset>
+        <button class="primary" id="saveProject">确定</button>
+      </form>
     </dialog>
     <div id="toast" role="status" hidden></div>
   </body>

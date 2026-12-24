@@ -2,6 +2,7 @@ import asyncio
 import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -9,8 +10,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr
 
-from .codex import Problem, Rpc, Task, history, messages, threads, title, unfinished
+from .codex import Problem, Rpc, Task, messages, unfinished
 from .feishu import QUICK, Feishu
+from .library import library, page_of_turns
 
 
 class Desk:
@@ -22,27 +24,62 @@ class Desk:
         self.error = ""
         self.write = False
         self.lock = asyncio.Lock()
+        self.root = cwd
+        self.entries = []
+        self.projects = []
 
     async def catalog(self):
         async with self.lock:
             if not self.rpc or self.rpc.reader.done():
                 if self.rpc:
                     await self.rpc.close()
-                self.rpc = await Rpc(self.cwd).__aenter__()
-            entries = await threads(self.rpc, self.cwd)
-            if not self.tid and entries:
-                self.tid = entries[0]["id"]
-            if self.tid and not any(e["id"] == self.tid for e in entries):
-                t = (await self.rpc.call("thread/read", threadId=self.tid))["thread"]
-                if Path(t["cwd"]).resolve() != self.cwd:
-                    raise Problem("绑定目标不在当前工作区，请检查启动参数。")
-                entries.insert(
-                    0, {"id": self.tid, "title": title(t), "time": t["updatedAt"]}
+                self.rpc = await Rpc(self.root).__aenter__()
+            projects, entries = await library(self.rpc)
+            self.projects, self.entries = projects, entries
+            if not self.tid:
+                self.tid = next(
+                    (
+                        e["id"]
+                        for e in entries
+                        if Path(e["cwd"]) == self.root and not e["archived"]
+                    ),
+                    None,
                 )
-            self.entries = entries
             if self.tid:
-                self.name = next(e["title"] for e in entries if e["id"] == self.tid)
+                item = self.find(self.tid)
+                if item:
+                    self.name = item["title"]
+                    self.cwd = Path(item["cwd"])
+                elif not self.job:
+                    self.name = "原对话已不可见，请重新选择"
+                    self.tid = None
+                    self.write = False
+                    self.bot.code = None
             return entries
+
+    def find(self, tid):
+        return next((e for e in self.entries if e["id"] == tid), None)
+
+    def project_name(self, item):
+        return next(
+            (p["name"] for p in self.projects if p["id"] == item.get("project")),
+            "未归类",
+        )
+
+    def select(self, tid, write=False):
+        if self.job:
+            raise Problem("请等待当前任务结束。")
+        item = self.find(tid)
+        if not item:
+            raise Problem("请选择列表内的对话。")
+        if tid != self.tid:
+            self.bot.mobile.reset()
+            self.bot.code = None
+            write = False
+        if item.get("archived") and write:
+            raise Problem("归档对话仅供查看。")
+        self.tid, self.name, self.write, self.error = tid, item["title"], write, ""
+        self.cwd = Path(item.get("cwd", self.root))
 
     def start(self, text, source):
         if not text.strip() or len(text) > 8000:
@@ -51,6 +88,11 @@ class Desk:
             raise Problem("已有任务正在运行，请等待完成。")
         if not self.tid or not self.rpc:
             raise Problem("请先在工作台选择有效对话。")
+        selected = self.find(self.tid)
+        if selected and selected.get("archived"):
+            raise Problem("归档对话仅供查看，请切换到未归档对话。")
+        if not self.cwd.is_dir():
+            raise Problem("此会话的原工作目录不可用，无法发送。")
         self.error = ""
         self.job = Task(self.tid, text.strip(), source, self.write)
         self.runner = asyncio.create_task(self.run(self.job, self.bot.owner))
@@ -90,7 +132,18 @@ class Credentials(BaseModel):
     secret: SecretStr = Field(min_length=8, max_length=256)
 
 
+class Project(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    root: str = Field(min_length=1, max_length=1024)
+
+
+class Move(BaseModel):
+    thread: str
+    project: str
+
+
 class Settings(BaseModel):
+    confirm: bool = False
     thread: str
     write: bool = False
 
@@ -144,6 +197,7 @@ def make_app(desk, port):
     async def catalog():
         return {
             "threads": await desk.catalog(),
+            "projects": desk.projects,
             "cwd": str(desk.cwd),
             "host": socket.gethostname(),
             "quick": QUICK,
@@ -154,6 +208,7 @@ def make_app(desk, port):
         job, bot = desk.job, desk.bot
         return {
             "thread": desk.tid,
+            "cwd": str(desk.cwd),
             "write": desk.write,
             "error": desk.error,
             "job": {"source": job.source, "preview": job.preview, "text": job.prompt}
@@ -165,30 +220,62 @@ def make_app(desk, port):
         }
 
     @app.get("/api/messages")
-    async def read(limit: int = 12):
+    async def read(cursor: str | None = None):
         if not desk.rpc or not desk.tid:
             raise Problem("请先选择对话。")
         tid = desk.tid
-        data = await history(desk.rpc, tid, min(60, max(1, limit)))
+        result = await page_of_turns(desk.rpc, tid, cursor)
+        data = result["data"]
         return {
             "thread": tid,
             "messages": messages(data),
-            "pending": unfinished(data),
-            "more": len(data) == limit and limit < 60,
+            "pending": unfinished(data) if not cursor else False,
+            "cursor": result.get("nextCursor"),
         }
 
     @app.post("/api/settings")
     async def select(body: Settings):
-        if desk.job:
-            raise Problem("请等待当前任务结束。")
-        if not any(e["id"] == body.thread for e in getattr(desk, "entries", [])):
-            raise Problem("请选择列表内的对话。")
-        if desk.bot.owner and desk.tid != body.thread:
-            raise Problem("请先断开飞书，避免误切换已绑定的对话。")
-        if desk.tid != body.thread:
-            desk.bot.code = None
-        desk.tid, desk.write, desk.error = body.thread, body.write, ""
-        desk.name = next(e["title"] for e in desk.entries if e["id"] == desk.tid)
+        if desk.bot.owner and desk.tid != body.thread and not body.confirm:
+            raise Problem("切换将同步到飞书，请确认。")
+        desk.select(body.thread, body.write)
+        return {"ok": True}
+
+    @app.post("/api/project")
+    async def create_project(body: Project):
+        if not desk.rpc or not body.name.strip():
+            raise Problem("请先加载工作台并输入项目名称。")
+        root = Path(body.root.strip())
+        if (
+            str(root).startswith(("\\\\", "//"))
+            or not root.is_absolute()
+            or not root.is_dir()
+        ):
+            raise Problem("请填写本机已存在的文件夹绝对路径。")
+        async with desk.lock:
+            result = await desk.rpc.call(
+                "project/create",
+                name=body.name.strip(),
+                roots=[{"path": str(root.resolve())}],
+                idempotencyKey=str(uuid4()),
+            )
+        return {"id": result["project"]["id"]}
+
+    @app.post("/api/move")
+    async def move(body: Move):
+        async with desk.lock:
+            entry = desk.find(body.thread)
+            if desk.job or not entry or entry["archived"]:
+                raise Problem("仅可整理空闲、未归档的对话。")
+            if not any(
+                p["id"] == body.project and p["id"] != "other" for p in desk.projects
+            ):
+                raise Problem("请选择已有的 Codex 项目。")
+            result = await desk.rpc.call(
+                "thread/metadata/update", threadId=body.thread, projectId=body.project
+            )
+            if result["thread"]["projectId"] != body.project:
+                raise Problem("Codex 没有确认新的项目归属，请刷新。")
+            entry["project"] = body.project
         return {"ok": True}
 
     @app.post("/api/send")

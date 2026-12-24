@@ -112,6 +112,23 @@ stream_max_retries = 0
                 "第二条消息",
                 "offline response",
             ]
+            created = await rpc.call(
+                "project/create",
+                name="Example",
+                roots=[{"path": str(home)}],
+                idempotencyKey=str(uuid.uuid4()),
+            )
+            pid = created["project"]["id"]
+            moved = await rpc.call(
+                "thread/metadata/update", threadId=tid, projectId=pid
+            )
+            assert moved["thread"]["projectId"] == pid
+            assert moved["thread"]["cwd"] == str(cwd)
+        async with Rpc(cwd) as rpc:
+            from bridge.library import library
+
+            _projects, entries = await library(rpc)
+            assert next(e["project"] for e in entries if e["id"] == tid) == pid
         server.shutdown()
 
     asyncio.run(flow())
