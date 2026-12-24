@@ -963,7 +963,9 @@ nav .thread {
 .part button{justify-content:center;border:1px solid #dbe1ec;padding:6px 11px;color:#22407d;border-radius:7px;font-size:13px;flex-shrink:0}
 .part.action button{flex:1;padding:8px 4px}
 .part .highlight{color:white;background:#3064dc;border-color:#3064dc}
-#phoneCard .div:nth-child(2){font-weight:600}
+#phoneCard .div:nth-child(2):has(+ .div){font-weight:600}
+#permissionPath{overflow-wrap:anywhere;font-weight:600}
+#phoneCard .div:nth-child(2):has(+ hr){line-height:1.7}
 #phoneCard .div:nth-child(5){line-height:1.8}
 @media(max-width:1000px){.tools small{display:none}.tools{gap:7px}.tools #send{margin-left:auto;flex:none}}
 @media(max-width:480px){#panel{padding:15px}.part{padding:6px 10px}.part.action button{font-size:12px}#mode{flex:none}#activeModel{font-size:11px}}

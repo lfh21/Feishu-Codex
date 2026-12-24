@@ -44,9 +44,14 @@ class Feishu:
     def reply(self, text):
         self.write(to=self.owner, text=text)
 
-    async def disconnect(self):
+    def unbind(self):
         self.mobile.reset()
         self.owner = self.code = None
+        if self.desk.remote_write:
+            self.desk.set_mode(False)
+
+    async def disconnect(self):
+        self.unbind()
         self.state, self.warning = "off", ""
         child, self.child = self.child, None
         if child:
@@ -75,7 +80,8 @@ class Feishu:
                         self.warning = "已忽略格式异常的飞书事件。"
         finally:
             if self.child is child:
-                self.child = self.owner = self.code = None
+                self.child = None
+                self.unbind()
                 self.state = "failed"
                 if child.returncode is None:
                     child.terminate()
@@ -149,7 +155,7 @@ class Feishu:
                 self.submit(QUICK[text])
             elif text.startswith("/"):
                 self.reply(
-                    "直接发文字给 Codex\n/home 首页 · /usage 剩余额度\n/model 切换模型 · /effort 思考强度\n/model auto 跟随会话\n/projects 浏览项目 · /threads 全部对话\n/选 1 选择编号 · /next 下一页 · /prev 上一页\n/search 关键词 · /archive 归档\n/history 阅读历史 · /more 继续\n/status 查看会话与权限\n/stop 停止飞书任务\n"
+                    "直接发文字给 Codex\n/home 首页 · /usage 剩余额度\n/权限 查看并切换工作区权限 · /只读 恢复只读\n/model 切换模型 · /effort 思考强度\n/model auto 跟随会话\n/projects 浏览项目 · /threads 全部对话\n/选 1 选择编号 · /next 下一页 · /prev 上一页\n/search 关键词 · /archive 归档\n/history 阅读历史 · /more 继续\n/status 查看会话与权限\n/stop 停止飞书任务\n"
                     "/progress 总结进展\n/check 检查实验异常\n/plan 建议下一步"
                 )
             else:

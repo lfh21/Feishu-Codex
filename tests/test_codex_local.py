@@ -45,7 +45,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @pytest.mark.skipif(not shutil.which("codex"), reason="requires Codex CLI")
-def test_resume(tmp_path, monkeypatch):
+@pytest.mark.parametrize("workspace_write", [False, True])
+def test_resume(tmp_path, monkeypatch, workspace_write):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path.resolve()))
 
     async def flow():
@@ -57,6 +58,8 @@ def test_resume(tmp_path, monkeypatch):
         cwd.mkdir()
         (home / "config.toml").write_text(f"""model = "gpt-5.4"
 model_provider = "offline"
+[windows]
+sandbox = "elevated"
 [model_providers.offline]
 name = "Local test"
 base_url = "http://127.0.0.1:{server.server_port}/v1"
@@ -101,6 +104,12 @@ stream_max_retries = 0
                 )
 
             await incoming("om_bind", "/bind " + desk.bot.pair())
+            if workspace_write:
+                desk.bot.write = lambda **frame: replies.append(frame["text"])
+                await incoming("om_mode", "/权限")
+                assert str(cwd) in replies[-1]
+                await incoming("om_confirm", "/确认写入")
+            assert desk.write is workspace_write
             desk.controls.models = {
                 "gpt-5.4-mini": {"label": "Mini", "levels": ["high"], "default": "high"}
             }
@@ -110,6 +119,9 @@ stream_max_retries = 0
             assert replies[-1] == "offline response"
             assert server.observed[-1]["model"] == "gpt-5.4-mini"
             assert server.observed[-1]["reasoning"]["effort"] == "high"
+            if workspace_write:
+                await incoming("om_read", "/只读")
+                assert not desk.write
         finally:
             await desk.close()
         async with Rpc(cwd) as rpc:

@@ -26,6 +26,8 @@ class Desk:
         self.bot = Feishu(self)
         self.error = ""
         self.write = False
+        self.remote_write = False
+        self.permission_epoch = 0
         self.lock = asyncio.Lock()
         self.root = cwd
         self.entries = []
@@ -52,11 +54,15 @@ class Desk:
                 item = self.find(self.tid)
                 if item:
                     self.name = item["title"]
+                    if Path(item["cwd"]) != self.cwd or (
+                        item["archived"] and self.write
+                    ):
+                        self.set_mode(False)
                     self.cwd = Path(item["cwd"])
                 elif not self.job:
                     self.name = "原对话已不可见，请重新选择"
                     self.tid = None
-                    self.write = False
+                    self.set_mode(False)
                     self.bot.code = None
             return entries
 
@@ -69,7 +75,12 @@ class Desk:
             "未归类",
         )
 
-    def select(self, tid, write=False):
+    def set_mode(self, write, *, remote=False):
+        self.permission_epoch += 1
+        self.write = write
+        self.remote_write = write and remote
+
+    def select(self, tid, write=False, *, remote=False):
         if self.job:
             raise Problem("请等待当前任务结束。")
         item = self.find(tid)
@@ -81,7 +92,8 @@ class Desk:
             write = False
         if item.get("archived") and write:
             raise Problem("归档对话仅供查看。")
-        self.tid, self.name, self.write, self.error = tid, item["title"], write, ""
+        self.set_mode(write, remote=remote)
+        self.tid, self.name, self.error = tid, item["title"], ""
         self.cwd = Path(item.get("cwd", self.root))
 
     def start(self, text, source):
@@ -104,6 +116,7 @@ class Desk:
             self.write,
             self.controls.turn_args(self.tid),
         )
+        self.permission_epoch += 1
         self.runner = asyncio.create_task(self.run(self.job, self.bot.owner))
 
     async def run(self, job, owner):
@@ -158,6 +171,7 @@ class PanelAction(BaseModel):
 
 
 class Settings(BaseModel):
+    epoch: int | None = None
     confirm: bool = False
     thread: str
     write: bool = False
@@ -227,6 +241,7 @@ def make_app(desk, port):
             "thread": desk.tid,
             "cwd": str(desk.cwd),
             "write": desk.write,
+            "epoch": desk.permission_epoch,
             "selection": desk.controls.selection(),
             "modelLabel": desk.controls.summary(),
             "error": desk.error,
@@ -261,6 +276,10 @@ def make_app(desk, port):
 
     @app.post("/api/settings")
     async def select(body: Settings):
+        if (body.write or body.epoch is not None) and (
+            body.epoch != desk.permission_epoch or body.thread != desk.tid
+        ):
+            raise Problem("对话或权限状态已变更，请刷新后重新打开工作区权限。")
         if desk.bot.owner and desk.tid != body.thread and not body.confirm:
             raise Problem("切换将同步到飞书，请确认。")
         desk.select(body.thread, body.write)

@@ -48,12 +48,20 @@ def test_local_api(tmp_path):
             c.post("/api/send", json={"thread": "two", "text": "test"}).status_code
             == 409
         )
+        mode = {
+            "thread": "thread",
+            "write": True,
+            "epoch": c.get("/api/state").json()["epoch"],
+        }
+        assert c.post("/api/settings", json=mode).status_code == 200
         assert (
             c.post(
-                "/api/settings", json={"thread": "thread", "write": True}
+                "/api/settings", json={"thread": "thread", "write": False}
             ).status_code
             == 200
         )
+        assert c.post("/api/settings", json=mode).status_code == 409
+        assert not desk.write
         desk.bot.owner = "ou_fake"
         assert c.post("/api/settings", json={"thread": "two"}).status_code == 409
         response = c.post("/api/connect", json={"app": "bad", "secret": "hidden-test"})

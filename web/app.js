@@ -497,6 +497,7 @@ async function sync(force = false, older = false) {
     catalog = await api("catalog");
   if (seq !== syncId) return;
   state = next;
+  if ($("permissions").open && state.epoch !== prev.epoch) $("permissions").close();
   const changed = state.thread !== prev.thread;
   if (changed) {
     if (prev.thread) drafts.set(prev.thread, $("prompt").value);
@@ -628,7 +629,11 @@ const actions = {
   help: () => openDialog("help"),
   close: () => openDialog(),
   setup: () => openDialog("setup"),
-  mode: () => openDialog("permissions"),
+  mode: () => {
+    $("permissions").dataset.epoch = state.epoch;
+    $("permissionPath").textContent = "执行目录 · " + state.cwd;
+    openDialog("permissions");
+  },
   disconnect: async () => {
     await api("disconnect", {});
     await sync();
@@ -648,7 +653,11 @@ const actions = {
 };
 for (const action of ["read", "write"])
   actions[action] = async () => {
-    await api("settings", { thread: state.thread, write: action === "write" });
+    await api("settings", {
+      thread: state.thread,
+      epoch: Number($("permissions").dataset.epoch),
+      write: action === "write",
+    });
     openDialog();
     await sync();
   };

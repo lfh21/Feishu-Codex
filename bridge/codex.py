@@ -215,6 +215,10 @@ class Task:
                 sandbox="workspace-write" if self.write else "read-only",
                 approvalPolicy="on-request",
             )
+            if self.write and resumed["sandbox"]["type"] == "readOnly":
+                raise Problem(
+                    "Codex 只返回了只读沙箱，任务未发送。请检查本机沙箱设置，或发送 /只读 后重试。"
+                )
             expected = "workspaceWrite" if self.write else "readOnly"
             if (
                 resumed["thread"]["id"] != self.tid

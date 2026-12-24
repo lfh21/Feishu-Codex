@@ -2,6 +2,7 @@
 
 import asyncio
 import secrets
+import time
 from datetime import datetime
 
 from .codex import Problem, messages
@@ -114,7 +115,7 @@ class Mobile:
         if notice:
             lines.append(notice)
         lines.append("/projects 项目  ·  /threads 对话  ·  /history 历史")
-        lines.append("/model 模型  ·  /effort 强度  ·  /usage 额度")
+        lines.append("/model 模型  ·  /effort 强度  ·  /usage 额度  ·  /权限")
         options = [
             ("项目", "projects", ("browse", "projects", "", 0)),
             ("项目对话", "threads", ("browse", "threads", item.get("project", ""), 0)),
@@ -122,8 +123,52 @@ class Mobile:
             ("模型", "models", ("models", 0)),
             ("思考强度", "effort", ("efforts",)),
             ("刷新额度", "usage", ("home", True)),
+            ("工作区权限", "mode", ("mode",)),
         ]
         self.menu(f"Codex  ·  {status}  /  {mode}", lines, options, home=True)
+
+    def mode_menu(self):
+        desk = self.desk
+        item = desk.find(desk.tid)
+        if not item:
+            raise Problem("请先发送 /projects 选择对话。")
+        if item.get("archived"):
+            raise Problem("归档对话仅供浏览，不能开启写入。")
+        if desk.job:
+            raise Problem("任务运行中，请等本轮结束后再切换权限。")
+        mode = "工作区写入" if desk.write else "只读沙箱"
+        lines = [f"{desk.project_name(item)} / {desk.name}", f"执行目录 · {desk.cwd}\n"]
+        if desk.write:
+            lines.append("当前允许修改或删除工作区文件。发送 /只读 可切回只读沙箱。")
+            options = [("切回只读", "read", ("readonly",))]
+        else:
+            lines.append(
+                "飞书和网页任务将能修改或删除工作区文件，包括该目录下的子项目。切换对话后恢复只读。"
+            )
+            lines.append("\n核对目录后，两分钟内点「允许工作区写入」或回复 /确认写入。")
+            options = [
+                (
+                    "允许工作区写入",
+                    "grant",
+                    ("grant", desk.permission_epoch, desk.cwd, time.monotonic() + 120),
+                )
+            ]
+        options.append(("返回首页", "home", ("home",)))
+        self.menu("工作区权限 · " + mode, lines, options)
+
+    async def change_mode(self, write, epoch=None, cwd=None, expires=None):
+        desk = self.desk
+        if write and (
+            epoch != desk.permission_epoch
+            or cwd != desk.cwd
+            or time.monotonic() >= expires
+        ):
+            raise Problem("写入确认已失效，请重新发送 /权限。")
+        desk.select(desk.tid, write, remote=self.bot is desk.bot)
+        self.reset()
+        await self.home(
+            notice="已允许工作区写入，下轮生效。" if write else "已恢复只读沙箱。"
+        )
 
     async def model_menu(self, page=0):
         desk = self.desk
@@ -286,6 +331,12 @@ class Mobile:
             await self.history(kind == "more")
         elif kind == "home":
             await self.home(*params)
+        elif kind == "mode":
+            self.mode_menu()
+        elif kind == "grant":
+            await self.change_mode(True, *params)
+        elif kind == "readonly":
+            await self.change_mode(False)
         elif kind == "models":
             await self.model_menu(*params)
         elif kind == "efforts":
@@ -339,6 +390,14 @@ class Mobile:
         if cmd in ("/home", "/menu", "/首页"):
             await self.desk.catalog()
             await self.home()
+        elif text in ("/只读", "/mode read", "/mode read-only", "/权限 只读"):
+            await self.change_mode(False)
+        elif text in ("/确认写入", "/mode confirm"):
+            if "grant" not in self.options:
+                raise Problem("请先发送 /权限 并核对当前目录。")
+            await self.choose("grant")
+        elif cmd in ("/权限", "/mode", "/写入"):
+            self.mode_menu()
         elif cmd in ("/usage", "/limits", "/额度"):
             await self.home(refresh=True)
         elif cmd in ("/model", "/模型"):
