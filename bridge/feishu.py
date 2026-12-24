@@ -164,6 +164,7 @@ class Feishu:
                         status = "空闲 · 未检测到其他进程占用"
                     else:
                         status = "羽研空闲 · 无法确认桌面端占用"
+                runtime = getattr(desk.rpc, "runtime", "") or "Codex 版本未知"
                 callback = (
                     f"最近收到卡片点击 · {self.last_click}（电脑时间）"
                     if self.last_click
@@ -171,7 +172,7 @@ class Feishu:
                 )
                 self.reply(
                     f"{desk.project_name(desk.find(desk.tid) or {})} / {desk.name} · {status}\n"
-                    f"{'允许工作区写入' if desk.write else '只读沙箱'}\n{desk.controls.summary()}\n{callback}\n/home 打开控制面板"
+                    f"{'允许工作区写入' if desk.write else '只读沙箱'}\n{desk.controls.summary()}\n{runtime}\n{callback}\n/home 打开控制面板"
                 )
             elif text == "/stop":
                 if not desk.job or desk.job.source != "飞书":

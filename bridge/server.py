@@ -39,6 +39,15 @@ class Desk:
                 if self.rpc:
                     await self.rpc.close()
                 self.rpc = await Rpc(self.root).__aenter__()
+            elif not self.job and self.rpc.desktop_changed():
+                # Refresh only the catalog process. Leave any running turn alone.
+                previous = self.rpc
+                replacement = await Rpc(self.root).__aenter__()
+                if previous.pending or self.job:
+                    await replacement.close()
+                else:
+                    self.rpc = replacement
+                    await previous.close()
             projects, entries = await library(self.rpc)
             self.projects, self.entries = projects, entries
             if not self.tid:
@@ -244,6 +253,7 @@ def make_app(desk, port):
             "epoch": desk.permission_epoch,
             "selection": desk.controls.selection(),
             "modelLabel": desk.controls.summary(),
+            "runtime": getattr(desk.rpc, "runtime", ""),
             "error": desk.error,
             "job": {"source": job.source, "preview": job.preview, "text": job.prompt}
             if job

@@ -3,7 +3,6 @@
 import asyncio
 import json
 import os
-import shutil
 import threading
 import time
 import uuid
@@ -12,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from bridge.codex import Rpc, history, messages
+from bridge.runtime import candidates
 from bridge.server import Desk
 
 
@@ -45,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
         )
 
 
-@pytest.mark.skipif(not shutil.which("codex"), reason="requires Codex CLI")
+@pytest.mark.skipif(not next(candidates(), None), reason="requires Codex CLI")
 @pytest.mark.parametrize("workspace_write", [False, True])
 def test_resume(tmp_path, monkeypatch, workspace_write):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path.resolve()))

@@ -472,6 +472,7 @@ function renderState() {
     : "只读沙箱";
   $("mode").classList.toggle("write", state.write);
   $("connection").className = "status ok";
+  $("connection").title = state.runtime || "";
   $("connection").textContent = state.job ? "Codex 处理中" : "Codex 已连接";
   $("auth").hidden = !["failed", "off"].includes(state.feishu);
   $("disconnect").hidden = !$("auth").hidden;

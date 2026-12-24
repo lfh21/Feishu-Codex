@@ -3,10 +3,10 @@
 import asyncio
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
+from .runtime import candidates, runtime_label
 from .writer import BUSY
 
 
@@ -18,37 +18,57 @@ class Rpc:
     def __init__(self, cwd):
         self.cwd = cwd
         self.process = None
+        self.runtime = ""
+        self.preferred = None
         self.serial = 0
         self.events = asyncio.Queue()
         self.pending = {}
 
+    def desktop_changed(self):
+        if self.pending:
+            return False
+        current = next(candidates(), None)
+        return (
+            current is not None and current[1] == "桌面版" and current != self.preferred
+        )
+
     async def __aenter__(self):
-        exe = shutil.which("codex")
-        if not exe:
-            raise Problem("未找到 Codex CLI，请先安装并登录。")
         env = {
             k: v
             for k, v in os.environ.items()
             if k not in ("CODEX_THREAD_ID", "FEISHU_APP_SECRET", "LARK_APP_SECRET")
         }
-        self.process = await asyncio.create_subprocess_exec(
-            exe,
-            "app-server",
-            cwd=self.cwd,
-            env=env,
-            limit=64 * 1024 * 1024,
-            stdin=-1,
-            stdout=-1,
-            stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        for exe, source in candidates():
+            if self.preferred is None:
+                self.preferred = (exe, source)
+            try:
+                self.process = await asyncio.create_subprocess_exec(
+                    exe,
+                    "app-server",
+                    cwd=self.cwd,
+                    env=env,
+                    limit=64 * 1024 * 1024,
+                    stdin=-1,
+                    stdout=-1,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                break
+            except (FileNotFoundError, PermissionError):
+                # A package may be replaced between discovery and launch.
+                if not self.cwd.is_dir():
+                    raise Problem("会话工作目录不可用。") from None
+        else:
+            raise Problem("无法启动 Codex，请检查桌面版或命令行版是否可用。")
+        # After launch never retry an RPC or replay a turn against a different CLI.
         self.reader = asyncio.create_task(self._read())
         try:
-            await self.call(
+            handshake = await self.call(
                 "initialize",
                 capabilities={"experimentalApi": True},
                 clientInfo={"name": "feishu_codex", "version": "0.1.0"},
             )
+            self.runtime = runtime_label(source, handshake)
             await self._send({"method": "initialized", "params": {}})
             return self
         except BaseException:
