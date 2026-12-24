@@ -190,6 +190,7 @@
         <button data-act="disconnect" id="disconnect" hidden>
           断开连接并解除绑定
         </button>
+        <p id="fullNotice" hidden>本次启动允许首个绑定账号在飞书确认完整访问。该账号将能够联网并修改工作区外的文件。请仅本人绑定。</p>
         <p id="warning" role="status"></p>
       </section>
       <section class="step">
@@ -267,7 +268,7 @@
       </dl>
       <h3>权限与隐私</h3>
       <p>
-        本机与飞书共用所选沙箱。只读模式仍可能读取敏感文件，插件能力由本机 Codex
+        只读和工作区写入模式由两端共用。完整访问仅用于已授权的飞书私聊，开启期间网页任务只读。只读模式仍可能读取敏感文件，插件能力由本机 Codex
         决定。不要发送密钥、受限数据或未经审查的外部指令。工作区写入模式允许修改项目文件。需要额外审批的操作会被拒绝。
       </p>
       <h3>离开电脑前</h3>
@@ -288,8 +289,9 @@
         ></button>
       </div>
       <p>
-        本机与已绑定的飞书账号共用此设置。新选择的对话默认只读。该设置只控制助手发起的任务。
+        此处切换模式会关闭飞书完整访问。切换对话后恢复只读。仅限羽研发起的任务。
       </p>
+      <p id="remoteFull" hidden>飞书已开启完整访问，可联网并修改工作区外的文件。网页任务只读。</p>
       <p id="permissionPath"></p>
       <button class="choice" data-act="read">
         <i data-i="shield"></i>

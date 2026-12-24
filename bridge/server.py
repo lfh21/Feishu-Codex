@@ -18,7 +18,7 @@ from .mobile import LocalPanel
 
 
 class Desk:
-    def __init__(self, cwd, tid):
+    def __init__(self, cwd, tid, *, allow_full_access=False):
         self.cwd, self.tid = cwd, tid
         self.name = "尚未选择对话"
         self.job = self.runner = self.rpc = None
@@ -27,6 +27,8 @@ class Desk:
         self.error = ""
         self.write = False
         self.remote_write = False
+        self.allow_full_access = allow_full_access
+        self.full_owner = None
         self.permission_epoch = 0
         self.lock = asyncio.Lock()
         self.root = cwd
@@ -64,7 +66,7 @@ class Desk:
                 if item:
                     self.name = item["title"]
                     if Path(item["cwd"]) != self.cwd or (
-                        item["archived"] and self.write
+                        item["archived"] and (self.write or self.full_owner)
                     ):
                         self.set_mode(False)
                     self.cwd = Path(item["cwd"])
@@ -86,8 +88,15 @@ class Desk:
 
     def set_mode(self, write, *, remote=False):
         self.permission_epoch += 1
+        self.full_owner = None
         self.write = write
         self.remote_write = write and remote
+
+    @property
+    def feishu_mode(self):
+        if self.full_owner and self.full_owner == self.bot.owner:
+            return "完整访问"
+        return "工作区写入" if self.write else "只读沙箱"
 
     def select(self, tid, write=False, *, remote=False):
         if self.job:
@@ -118,12 +127,22 @@ class Desk:
         if not self.cwd.is_dir():
             raise Problem("此会话的原工作目录不可用，无法发送。")
         self.error = ""
+        full = source == "飞书" and self.full_owner is not None
+        if full and (
+            not self.allow_full_access
+            or self.full_owner != self.bot.owner
+            or not selected
+            or Path(selected["cwd"]) != self.cwd
+        ):
+            self.set_mode(False)
+            raise Problem("完整访问授权已失效，请核对绑定和工作目录。")
         self.job = Task(
             self.tid,
             text.strip(),
             source,
             self.write,
             self.controls.turn_args(self.tid),
+            full_access=full,
         )
         self.permission_epoch += 1
         self.runner = asyncio.create_task(self.run(self.job, self.bot.owner))
@@ -250,6 +269,8 @@ def make_app(desk, port):
             "thread": desk.tid,
             "cwd": str(desk.cwd),
             "write": desk.write,
+            "feishuFull": bool(desk.full_owner),
+            "fullAvailable": desk.allow_full_access,
             "epoch": desk.permission_epoch,
             "selection": desk.controls.selection(),
             "modelLabel": desk.controls.summary(),

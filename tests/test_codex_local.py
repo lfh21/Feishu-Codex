@@ -13,6 +13,7 @@ import pytest
 from bridge.codex import Rpc, history, messages
 from bridge.runtime import candidates
 from bridge.server import Desk
+from bridge.writer import _windows_in_use
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -116,6 +117,13 @@ stream_max_retries = 0
             }
             desk.controls.apply(tid, "gpt-5.4-mini", "high")
             if not workspace_write:
+                # Restart Manager cannot start in some managed Windows sandboxes.
+                # Probe a separate file so a bug in writer_status cannot mask a failure.
+                can_inspect = False
+                if os.name == "nt":
+                    probe = home / "probe.lock"
+                    with probe.open("wb"):
+                        can_inspect = _windows_in_use(probe) is not None
                 # A second app server keeps the original thread loaded but idle.
                 async with Rpc(cwd) as writer:
                     await writer.call(
@@ -126,15 +134,22 @@ stream_max_retries = 0
                         approvalPolicy="on-request",
                     )
                     await incoming("om_busy_status", "/status")
-                    if os.name == "nt":
+                    if can_inspect:
                         assert "原对话被占用" in replies[-1]
+                    else:
+                        assert "无法确认桌面端占用" in replies[-1]
                     await incoming("om_busy", "第二条消息")
                     await asyncio.wait_for(desk.runner, 25)
                     assert "未提交、未排队" in replies[-1]
                     assert desk.tid == tid and len(server.observed) == 1
                 await incoming("om_free_status", "/status")
-                if os.name == "nt":
+                if os.name == "nt" and (
+                    can_inspect
+                    or not (home / "thread-writer-locks" / f"{tid}.lock").exists()
+                ):
                     assert "未检测到其他进程占用" in replies[-1]
+                else:
+                    assert "无法确认桌面端占用" in replies[-1]
             await incoming("om_2", "第二条消息")
             await asyncio.wait_for(desk.runner, 25)
             assert replies[-1] == "offline response"

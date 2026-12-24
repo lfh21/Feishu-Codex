@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="304" viewBox="0 0 1280 304" role="img" aria-labelledby="title desc">
+  <title id="title">羽研 · Feishu Codex</title>
+  <desc id="desc">纸飞机沿着一条连接手机与工作台的弧线飞向右上方。</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".4">
+      <stop stop-color="#101c45"/><stop offset=".64" stop-color="#203997"/><stop offset="1" stop-color="#4058e3"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#80dcff" stop-opacity=".5"/><stop offset="1" stop-color="#5ea8ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="track">
+      <stop stop-color="#8acaff" stop-opacity="0"/><stop offset=".65" stop-color="#91edff"/><stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#c9eaff" opacity=".26"/></pattern>
+    <clipPath id="panel"><rect width="1280" height="304" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#panel)">
+    <rect width="1280" height="304" fill="url(#sky)"/>
+    <circle cx="1000" cy="118" r="345" fill="url(#light)"/>
+    <path fill="url(#dots)" d="M554 0h730v310H554z"/>
+    <g fill="none" stroke="#c5e5ff" opacity=".27">
+      <ellipse cx="997" cy="147" rx="332" ry="101" transform="rotate(-21 997 147)"/>
+      <ellipse cx="997" cy="147" rx="386" ry="139" transform="rotate(-21 997 147)"/>
+      <circle cx="997" cy="147" r="136" stroke-dasharray="4 7"/>
+      <circle cx="997" cy="147" r="166"/>
+    </g>
+    <path d="M454 320C641 293 717 77 798 154S657 293 756 203Q822 144 989 157" fill="none" stroke="url(#track)" stroke-width="3" stroke-linecap="round" stroke-dasharray="7 10"/>
+    <g transform="translate(881 43) scale(8.1 7.1)">
+      <path fill="#a3deff" d="M3 13 32 1 17 30 13 19Z"/>
+      <path fill="#fff" d="M3 13 32 1 13 19Z"/>
+      <path fill="#5685ec" d="M13 19 32 1 17 30Z"/>
+      <path fill="#dfedff" d="M16 20 32 1 24 28Z"/>
+    </g>
+    <g fill="#b6efff"><circle cx="1184" cy="54" r="5"/><circle cx="686" cy="140" r="4"/><circle cx="866" cy="249" r="4"/></g>
+    <g font-family="Segoe UI,Arial,sans-serif">
+      <path d="M76 64h34" stroke="#70e5e7" stroke-width="4"/>
+      <text x="125" y="70" fill="#b8dbff" font-size="17" letter-spacing="4" font-weight="600">FEISHU  ×  CODEX</text>
+      <text x="68" y="177" fill="white" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="96" font-weight="700" letter-spacing="4">羽研</text>
+      <text x="307" y="173" font-size="42" font-weight="300" fill="#c3daff" letter-spacing="5">Yuyan</text>
+      <text x="77" y="243" fill="#d8e8ff" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="27" letter-spacing="2">在手机上，继续电脑里的科研对话</text>
+    </g>
+  </g>
+</svg>

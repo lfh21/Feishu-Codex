@@ -49,8 +49,10 @@ class Feishu:
     def unbind(self):
         self.mobile.reset()
         self.last_click = None
+        if self.owner:
+            self.desk.allow_full_access = False
         self.owner = self.code = None
-        if self.desk.remote_write:
+        if self.desk.remote_write or self.desk.full_owner:
             self.desk.set_mode(False)
 
     async def disconnect(self):
@@ -172,7 +174,7 @@ class Feishu:
                 )
                 self.reply(
                     f"{desk.project_name(desk.find(desk.tid) or {})} / {desk.name} · {status}\n"
-                    f"{'允许工作区写入' if desk.write else '只读沙箱'}\n{desk.controls.summary()}\n{runtime}\n{callback}\n/home 打开控制面板"
+                    f"{desk.feishu_mode}\n{desk.controls.summary()}\n{runtime}\n{callback}\n/home 打开控制面板"
                 )
             elif text == "/stop":
                 if not desk.job or desk.job.source != "飞书":
@@ -183,7 +185,7 @@ class Feishu:
                 self.submit(QUICK[text])
             elif text.startswith("/"):
                 self.reply(
-                    "直接发文字给 Codex\n/home 首页 · /usage 剩余额度\n/权限 查看并切换工作区权限 · /只读 恢复只读\n/model 切换模型 · /effort 思考强度\n/model auto 跟随会话\n/projects 浏览项目 · /threads 全部对话\n/选 1 选择编号 · /next 下一页 · /prev 上一页\n/search 关键词 · /archive 归档\n/history 阅读历史 · /more 继续\n/status 查看会话与权限\n/stop 停止飞书任务\n"
+                    "直接发文字给 Codex\n/home 首页 · /usage 剩余额度\n/权限 切换权限 · /只读 恢复只读\n/完整权限 查看完整访问条件\n/model 切换模型 · /effort 思考强度\n/model auto 跟随会话\n/projects 浏览项目 · /threads 全部对话\n/选 1 选择编号 · /next 下一页 · /prev 上一页\n/search 关键词 · /archive 归档\n/history 阅读历史 · /more 继续\n/status 查看会话与权限\n/stop 停止飞书任务\n"
                     "/progress 总结进展\n/check 检查实验异常\n/plan 建议下一步"
                 )
             else:
@@ -202,6 +204,8 @@ class Feishu:
             + self.desk.name
             + "\n"
             + self.desk.controls.summary()
+            + " · "
+            + self.desk.feishu_mode
             + "\n提交成功后将在此回复结果。"
         )
 

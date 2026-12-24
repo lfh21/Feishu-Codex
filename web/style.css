@@ -964,6 +964,7 @@ nav .thread {
 .part.action button{flex:1;padding:8px 4px}
 .part .highlight{color:white;background:#3064dc;border-color:#3064dc}
 #phoneCard .div:nth-child(2):has(+ .div){font-weight:600}
+#remoteFull, #fullNotice{border-left:3px solid #c74731;background:#fff2ed;color:#8e311d;padding:10px 14px;line-height:1.65}
 #permissionPath{overflow-wrap:anywhere;font-weight:600}
 #phoneCard .div:nth-child(2):has(+ hr){line-height:1.7}
 #phoneCard .div:nth-child(5){line-height:1.8}

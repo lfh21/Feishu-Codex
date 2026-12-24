@@ -109,11 +109,17 @@ class Mobile:
         mode = (
             "已归档"
             if item.get("archived")
+            else desk.feishu_mode
+            if self.bot is desk.bot
             else ("工作区写入" if desk.write else "只读")
         )
         project = desk.project_name(item)
         name = desk.name if item.get("named", True) else "未命名对话"
         lines = [f"{project}  /  {name}", controls.summary(), *usage_lines(windows)]
+        if desk.full_owner:
+            lines.append(
+                "飞书完整访问已开启，可联网并修改工作区外的文件。网页任务只读。"
+            )
         if busy and not desk.job and not item.get("archived"):
             lines.append("请先在电脑上关闭这条对话，发送 /status 检查占用后再发消息。")
         if notice:
@@ -140,9 +146,16 @@ class Mobile:
             raise Problem("归档对话仅供浏览，不能开启写入。")
         if desk.job:
             raise Problem("任务运行中，请等本轮结束后再切换权限。")
-        mode = "工作区写入" if desk.write else "只读沙箱"
+        mode = (
+            desk.feishu_mode
+            if self.bot is desk.bot
+            else ("工作区写入" if desk.write else "只读沙箱")
+        )
         lines = [f"{desk.project_name(item)} / {desk.name}", f"执行目录 · {desk.cwd}\n"]
-        if desk.write:
+        if desk.full_owner:
+            lines.append("飞书任务可联网、执行命令并修改工作区外的文件。网页任务只读。")
+            options = [("切回只读", "read", ("readonly",))]
+        elif desk.write:
             lines.append("当前允许修改或删除工作区文件。发送 /只读 可切回只读沙箱。")
             options = [("切回只读", "read", ("readonly",))]
         else:
@@ -157,19 +170,70 @@ class Mobile:
                     ("grant", desk.permission_epoch, desk.cwd, time.monotonic() + 120),
                 )
             ]
+        if self.bot is desk.bot and desk.allow_full_access and not desk.full_owner:
+            options.append(("完整访问", "full", ("full",)))
         options.append(("返回首页", "home", ("home",)))
         self.menu("工作区权限 · " + mode, lines, options)
 
-    async def change_mode(self, write, epoch=None, cwd=None, expires=None):
+    def full_menu(self):
         desk = self.desk
-        if write and (
+        if self.bot is not desk.bot or not self.bot.owner or not desk.allow_full_access:
+            raise Problem(
+                "完整访问未授权。请在电脑上用 start-full.cmd 启动并重新绑定。"
+            )
+        if desk.full_owner:
+            raise Problem("已开启完整访问，发送 /只读 可关闭。")
+        item = desk.find(desk.tid)
+        if not item or item.get("archived") or desk.job:
+            raise Problem("只可为当前空闲、未归档的对话开启完整访问。")
+        self.menu(
+            "确认飞书完整访问",
+            [
+                f"{desk.project_name(item)} / {desk.name}\n执行目录 · {desk.cwd}",
+                "后续私聊任务能联网、执行命令，并以当前系统账号的权限读取、修改或删除工作区外文件。网页任务只读。",
+                "两分钟内点击下方按钮或发送 /确认完整权限。切换对话、解绑或发送 /只读 后关闭。",
+            ],
+            [
+                (
+                    "确认完整访问",
+                    "confirm_full",
+                    (
+                        "confirm_full",
+                        desk.permission_epoch,
+                        desk.cwd,
+                        time.monotonic() + 120,
+                        self.bot.owner,
+                    ),
+                ),
+                ("取消", "home", ("home",)),
+            ],
+        )
+
+    async def change_mode(self, write, epoch=None, cwd=None, expires=None, owner=None):
+        desk = self.desk
+        if (write or owner is not None) and (
             epoch != desk.permission_epoch
             or cwd != desk.cwd
             or time.monotonic() >= expires
         ):
             raise Problem("写入确认已失效，请重新发送 /权限。")
+        if owner is not None:
+            if (
+                self.bot is not desk.bot
+                or not owner
+                or owner != self.bot.owner
+                or not desk.allow_full_access
+            ):
+                raise Problem("绑定已变化，完整访问未启用。")
+            item = desk.find(desk.tid)
+            if not item or item.get("archived") or str(cwd) != item["cwd"]:
+                raise Problem("当前对话或目录已变化，请重新核对。")
         desk.select(desk.tid, write, remote=self.bot is desk.bot)
         self.reset()
+        if owner is not None:
+            desk.full_owner = owner
+            await self.home(notice="飞书完整访问已开启。发送 /只读 可关闭。")
+            return
         await self.home(
             notice="已允许工作区写入，下轮生效。" if write else "已恢复只读沙箱。"
         )
@@ -337,6 +401,10 @@ class Mobile:
             await self.home(*params)
         elif kind == "mode":
             self.mode_menu()
+        elif kind == "full":
+            self.full_menu()
+        elif kind == "confirm_full":
+            await self.change_mode(False, *params)
         elif kind == "grant":
             await self.change_mode(True, *params)
         elif kind == "readonly":
@@ -396,6 +464,12 @@ class Mobile:
             await self.home()
         elif text in ("/只读", "/mode read", "/mode read-only", "/权限 只读"):
             await self.change_mode(False)
+        elif text in ("/完整权限", "/完整访问"):
+            self.full_menu()
+        elif text == "/确认完整权限":
+            if "confirm_full" not in self.options:
+                raise Problem("请先发送 /完整权限 核对风险和目标对话。")
+            await self.choose("confirm_full")
         elif text in ("/确认写入", "/mode confirm"):
             if "grant" not in self.options:
                 raise Problem("请先发送 /权限 并核对当前目录。")

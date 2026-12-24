@@ -467,10 +467,12 @@ function renderState() {
   $("channel").querySelector("span").textContent = "飞书" + bot;
   $("setupLabel").textContent =
     state.feishu === "off" ? "接入飞书" : "管理飞书";
-  $("mode").querySelector("span").textContent = state.write
+  $("fullNotice").hidden = !state.fullAvailable;
+  $("remoteFull").hidden = !state.feishuFull;
+  $("mode").querySelector("span").textContent = state.feishuFull ? "网页只读 · 飞书完整访问" : state.write
     ? "工作区写入"
     : "只读沙箱";
-  $("mode").classList.toggle("write", state.write);
+  $("mode").classList.toggle("write", state.write || state.feishuFull);
   $("connection").className = "status ok";
   $("connection").title = state.runtime || "";
   $("connection").textContent = state.job ? "Codex 处理中" : "Codex 已连接";

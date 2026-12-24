@@ -214,7 +214,12 @@ async def history(rpc, tid, limit=12):
 
 
 class Task:
-    def __init__(self, tid, prompt, source, write=False, options=None):
+    def __init__(
+        self, tid, prompt, source, write=False, options=None, *, full_access=False
+    ):
+        if full_access and (source != "飞书" or write):
+            raise Problem("完整访问仅用于已授权的飞书任务。")
+        self.full_access = full_access
         self.options = options or {}
         self.tid, self.prompt, self.source = tid, prompt, source
         self.write = write
@@ -237,6 +242,13 @@ class Task:
                 raise Problem(
                     "原对话仍有未结束的任务。本条消息未提交，请等任务结束后发 /status 检查占用，再手动重发。"
                 )
+            sandbox, expected = (
+                ("workspace-write", "workspaceWrite")
+                if self.write
+                else ("read-only", "readOnly")
+            )
+            if self.full_access:
+                sandbox, expected = "danger-full-access", "dangerFullAccess"
             resumed = await rpc.call(
                 "thread/resume",
                 threadId=self.tid,
@@ -246,19 +258,21 @@ class Task:
                     if self.options.get("model")
                     else {}
                 ),
-                sandbox="workspace-write" if self.write else "read-only",
+                sandbox=sandbox,
                 approvalPolicy="on-request",
             )
             if self.write and resumed["sandbox"]["type"] == "readOnly":
                 raise Problem(
                     "Codex 只返回了只读沙箱，任务未发送。请检查本机沙箱设置，或发送 /只读 后重试。"
                 )
-            expected = "workspaceWrite" if self.write else "readOnly"
             if (
                 resumed["thread"]["id"] != self.tid
                 or Path(resumed["cwd"]).resolve() != cwd
                 or resumed["sandbox"]["type"] != expected
-                or resumed["sandbox"].get("networkAccess", False)
+                or (
+                    not self.full_access
+                    and resumed["sandbox"].get("networkAccess", False)
+                )
                 or resumed["approvalPolicy"] != "on-request"
             ):
                 raise Problem("Codex 未应用预期的权限策略，已停止。")
