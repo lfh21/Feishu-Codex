@@ -3,10 +3,6 @@
 </p>
 
 <p align="center">
-  <strong>手机发消息，电脑跑任务，结果回到同一个飞书私聊。</strong>
-</p>
-
-<p align="center">
   <a href="#快速开始">快速开始</a>　·　
   <a href="docs/feishu.md">配置飞书</a>　·　
   <a href="#手机端指令">手机端指令</a>　·　
