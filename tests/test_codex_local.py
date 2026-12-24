@@ -16,7 +16,8 @@ from bridge.server import Desk
 
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.server.observed.append(json.loads(body))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -49,6 +50,7 @@ def test_resume(tmp_path, monkeypatch):
 
     async def flow():
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.observed = []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         home = tmp_path.resolve()
         cwd = home / "repo"
@@ -99,9 +101,15 @@ stream_max_retries = 0
                 )
 
             await incoming("om_bind", "/bind " + desk.bot.pair())
+            desk.controls.models = {
+                "gpt-5.4-mini": {"label": "Mini", "levels": ["high"], "default": "high"}
+            }
+            desk.controls.apply(tid, "gpt-5.4-mini", "high")
             await incoming("om_2", "第二条消息")
             await asyncio.wait_for(desk.runner, 25)
             assert replies[-1] == "offline response"
+            assert server.observed[-1]["model"] == "gpt-5.4-mini"
+            assert server.observed[-1]["reasoning"]["effort"] == "high"
         finally:
             await desk.close()
         async with Rpc(cwd) as rpc:

@@ -11,7 +11,12 @@ if __name__ == "__main__":
     pipe = sys.stdout.buffer
     sys.stdout = sys.stderr
 import lark_oapi as lark
-from lark_oapi.api.im.v1 import CreateMessageRequest, CreateMessageRequestBody
+from lark_oapi.api.im.v1 import (
+    CreateMessageRequest,
+    CreateMessageRequestBody,
+    PatchMessageRequest,
+    PatchMessageRequestBody,
+)
 from lark_oapi.event.callback.model.p2_card_action_trigger import (
     P2CardActionTriggerResponse,
 )
@@ -78,14 +83,37 @@ def send_one(client, to, kind, content):
     return client.im.v1.message.create(req)
 
 
+def update_card(client, message_id, card):
+    body = (
+        PatchMessageRequestBody.builder()
+        .content(json.dumps(card, ensure_ascii=False))
+        .build()
+    )
+    request = (
+        PatchMessageRequest.builder().message_id(message_id).request_body(body).build()
+    )
+    return client.im.v1.message.patch(request).success()
+
+
 def sender(client):
+    last_card = None
     for line in sys.stdin.buffer:
         try:
             item = json.loads(line)
             if item.get("card"):
+                if item.get("patch") and last_card and last_card[0] == item["to"]:
+                    try:
+                        if update_card(client, last_card[1], item["card"]):
+                            time.sleep(0.35)
+                            continue
+                    except Exception:  # noqa: BLE001 - fall back to sending a fresh card
+                        last_card = None
+                last_card = None
                 result = send_one(client, item["to"], "interactive", item["card"])
                 time.sleep(0.35)
                 if result.success():
+                    if getattr(getattr(result, "data", None), "message_id", None):
+                        last_card = (item["to"], result.data.message_id)
                     continue
             text = item["text"]
             for i in range(0, len(text), 2500):

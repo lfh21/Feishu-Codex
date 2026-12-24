@@ -53,6 +53,7 @@
       </div>
       <nav id="list"></nav>
       <div class="bottom">
+        <button data-act="panel"><i data-i="panel"></i>飞书控制面板<i data-i="right"></i></button>
         <button data-act="help">
           <i data-i="book"></i>使用指南<i data-i="right"></i>
         </button>
@@ -127,6 +128,7 @@
                 <i data-i="shield"></i><span>只读沙箱</span
                 ><i data-i="down"></i>
               </button>
+              <button id="activeModel" data-act="panel" type="button"><span>模型与额度</span><i data-i="down"></i></button>
               <small>Enter 发送 · Shift + Enter 换行</small>
               <button
                 id="send"
@@ -205,7 +207,7 @@
           打开手机飞书，搜索应用名称，向机器人私聊发送下方完整指令。绑定账号可以浏览本机当前账号的所有
           Codex
           项目、对话及归档，并切换工作台的当前会话。请勿转发指令。绑定后发送
-          /projects 即可开始。
+          /home 打开控制面板。
         </p>
         <button id="pair" class="primary" data-act="pair" disabled>
           生成绑定指令
@@ -230,13 +232,16 @@
       </p>
       <h3>飞书私聊指令</h3>
       <p>
-        发送 /projects 打开项目卡片，回复 /选 1
+        发送 /home 查看额度、模型、强度和项目。发送 /projects 打开项目卡片，回复 /选 1
         进入第一项。先选项目，再选对话。要直接点按钮，请在飞书后台订阅「卡片回传交互」回调并发布。
       </p>
       <p>
         直接发送文字即可提问。仅回传从飞书发起的任务结果，工具输出和桌面历史不会主动推送。
       </p>
       <dl>
+        <dt>/home</dt><dd>打开飞书控制面板，/usage 刷新剩余额度</dd>
+        <dt>/model</dt><dd>选模型和思考强度，/model auto 恢复跟随会话</dd>
+        <dt>/effort</dt><dd>调整当前模型的思考强度，下次发送生效</dd>
         <dt>/projects</dt>
         <dd>浏览项目，回复 /选 编号 进入</dd>
         <dt>/threads</dt>
@@ -332,6 +337,12 @@
         </fieldset>
         <button class="primary" id="saveProject">确定</button>
       </form>
+    </dialog>
+    <dialog id="panel">
+      <div class="dialogHead"><h2>飞书控制面板</h2><button class="icon" data-act="close" data-i="close" aria-label="关闭"></button></div>
+      <p>与飞书共用当前对话和设置。更改在下一轮生效。</p>
+      <div id="phoneCard" aria-live="polite"></div>
+      <div class="panelBottom"><small>飞书私聊发送 /home 可打开此面板</small><button data-act="panel">回首页</button></div>
     </dialog>
     <div id="toast" role="status" hidden></div>
   </body>

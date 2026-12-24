@@ -444,6 +444,7 @@ function setButton() {
   btn.ariaLabel = state.job ? "停止任务" : "发送";
 }
 function renderState() {
+  $("activeModel").querySelector("span").textContent=state.modelLabel||"模型与额度";
   const selected = catalog.threads.find((t) => t.id === state.thread);
   $("name").textContent = $("target").textContent =
     selected?.title || "请选择对话";
@@ -578,7 +579,48 @@ function openDialog(name) {
     $(name).scrollTop = 0;
   }
 }
+let panelBusy=false;
+async function panelRequest(value){
+  if (panelBusy) return;
+  panelBusy=true;
+  const target=$("phoneCard");
+  if (!$("panel").open){
+    openDialog("panel");
+    target.replaceChildren(node("p","note","正在读取本机 Codex 设置和额度…"));
+  }
+  target.setAttribute("aria-busy","true");
+  try{
+    const params=value?{nonce:value.menu,key:value.choice}:{};
+    let result=await api("panel",params);
+    if(result.confirm){
+      if(!confirm("切换也会改变飞书目标对话，并重置为只读。是否继续？"))return;
+      result=await api("panel",{...params,confirm:true});
+    }
+    const card=result.card;
+    target.replaceChildren(node("div","panelHead",card.header.title.content));
+    const control=spec=>{
+      const b=node("button",spec.type==="primary"?"highlight":"",spec.text.content);
+      b.onclick=()=>guard(()=>panelRequest(spec.value));
+      return b;
+    };
+    for (const part of card.elements){
+      if(part.tag==="hr"){target.append(node("hr"));continue}
+      const row=node("div","part "+part.tag);
+      if(part.text)row.append(node("span","",part.text.content));
+      if(part.extra)row.append(control(part.extra));
+      if(part.actions)part.actions.forEach(spec=>row.append(control(spec)));
+      if(part.elements)row.append(node("small","",part.elements.map(e=>e.content).join(" ")));
+      target.append(row);
+    }
+    $("panel").scrollTop=0;
+    await sync();
+  }catch(error){
+    if(!value)target.replaceChildren(node("p","note error",error.message));
+    throw error;
+  }finally{panelBusy=false;target.removeAttribute("aria-busy")}
+}
 const actions = {
+  panel:()=>panelRequest(),
   menu: () => menu($("veil").hidden),
   reload,
   create: () => organize(true),

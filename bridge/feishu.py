@@ -13,6 +13,7 @@ from .mobile import Mobile
 class Feishu:
     def __init__(self, desk):
         self.desk = desk
+        self.patching = False
         self.mobile = Mobile(self)
         self.state = "off"
         self.owner = self.code = None
@@ -117,14 +118,18 @@ class Feishu:
                 self.reply(
                     "绑定成功 · "
                     + self.desk.name
-                    + "\n发送 /projects 查看项目，/threads 查看对话，/history 阅读历史。\n直接发文字提问，发送 /help 查看指令。"
+                    + "\n发送 /home 打开 Codex 首页，直接发文字提问，/help 查看指令。"
                 )
                 if self.child and self.desk.projects:
-                    self.mobile.show_projects()
+                    try:
+                        await self.mobile.home()
+                    except (Problem, TimeoutError, OSError):
+                        self.mobile.display("projects", "", 0)
             return
         if uid != self.owner or sent < self.paired_at:
             return
         desk = self.desk
+        self.patching = choice
         try:
             if choice:
                 await self.mobile.choose(evt["key"], evt["nonce"])
@@ -133,7 +138,7 @@ class Feishu:
             elif text == "/status":
                 self.reply(
                     f"{desk.project_name(desk.find(desk.tid) or {})} / {desk.name} · {'运行中' if desk.job else '空闲'} · "
-                    f"{'允许工作区写入' if desk.write else '只读沙箱'}"
+                    f"{'允许工作区写入' if desk.write else '只读沙箱'}\n{desk.controls.summary()}\n/home 打开控制面板"
                 )
             elif text == "/stop":
                 if not desk.job or desk.job.source != "飞书":
@@ -144,7 +149,7 @@ class Feishu:
                 self.submit(QUICK[text])
             elif text.startswith("/"):
                 self.reply(
-                    "直接发文字给 Codex\n/projects 浏览项目 · /threads 全部对话\n/选 1 选择编号 · /next 下一页 · /prev 上一页\n/search 关键词 · /archive 归档\n/history 阅读历史 · /more 继续\n/status 查看会话与权限\n/stop 停止飞书任务\n"
+                    "直接发文字给 Codex\n/home 首页 · /usage 剩余额度\n/model 切换模型 · /effort 思考强度\n/model auto 跟随会话\n/projects 浏览项目 · /threads 全部对话\n/选 1 选择编号 · /next 下一页 · /prev 上一页\n/search 关键词 · /archive 归档\n/history 阅读历史 · /more 继续\n/status 查看会话与权限\n/stop 停止飞书任务\n"
                     "/progress 总结进展\n/check 检查实验异常\n/plan 建议下一步"
                 )
             else:
@@ -153,10 +158,18 @@ class Feishu:
             self.reply(str(exc))
         except (OSError, TimeoutError, RuntimeError):
             self.reply("操作失败，请检查桌面工作台。")
+        finally:
+            self.patching = False
 
     def submit(self, text):
         self.desk.start(text, "飞书")
-        self.reply("已收到 · " + self.desk.name + "\n完成后将回复到此私聊。")
+        self.reply(
+            "已收到 · "
+            + self.desk.name
+            + "\n"
+            + self.desk.controls.summary()
+            + "\n完成后将回复到此私聊。"
+        )
 
 
 QUICK = {

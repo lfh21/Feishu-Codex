@@ -98,6 +98,8 @@ async def library(rpc):
                 "project": project_for(t, projects, assigned),
                 "archived": archived,
                 "provider": t.get("modelProvider"),
+                "model": t.get("model"),
+                "effort": t.get("reasoningEffort"),
                 "named": bool(t.get("name")),
             }
     projects.append({"id": "other", "name": "未归类", "roots": []})

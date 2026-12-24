@@ -78,6 +78,8 @@ def test_navigation(tmp_path):
 
     class Reader:
         async def call(self, method, **kw):
+            if method == "account/rateLimits/read":
+                return {}
             assert method == "thread/turns/list"
             text = "旧" if kw["cursor"] else "新"
             return {
@@ -124,7 +126,7 @@ def test_navigation(tmp_path):
         desk.write = True
         await send("/projects")
         assert "Project  ·  8" in outgoing[-1]["text"]
-        value = outgoing[-1]["card"]["elements"][1]["actions"][0]["value"]
+        value = outgoing[-1]["card"]["elements"][0]["extra"]["value"]
         event = {"kind": "choice", "nonce": value["menu"], "key": value["choice"]}
         count = len(outgoing)
         await send(sender="other", **event)

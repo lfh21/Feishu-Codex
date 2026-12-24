@@ -1,9 +1,11 @@
 """Private Feishu navigation. References are scoped to a single menu and account."""
 
+import asyncio
 import secrets
 from datetime import datetime
 
 from .codex import Problem, messages
+from .controls import effort_name, usage_lines
 from .library import page_of_turns
 
 SIZE = 6
@@ -13,25 +15,42 @@ def plain(content):
     return {"tag": "plain_text", "content": content}
 
 
-def menu_card(title, lines, actions, nonce):
-    elements = [{"tag": "div", "text": plain("\n".join(lines))}]
-    for i in range(0, len(actions), 3):
-        elements.append(
-            {
-                "tag": "action",
-                "actions": [
-                    {
-                        "tag": "button",
-                        "type": "default",
-                        "text": plain(label),
-                        "value": {"menu": nonce, "choice": key},
-                    }
-                    for label, key in actions[i : i + 3]
-                ],
-            }
-        )
+def button(label, key, nonce, primary=False):
     return {
-        "config": {"wide_screen_mode": True, "enable_forward": False},
+        "tag": "button",
+        "type": "primary" if primary else "default",
+        "text": plain(label),
+        "value": {"menu": nonce, "choice": key},
+    }
+
+
+def menu_card(title, lines, actions, nonce):
+    # Keep each list choice adjacent to its label even on narrow screens.
+    elements = []
+    numbered = [(label, k) for label, k in actions if k.isdigit()]
+    if numbered:
+        for line, (label, k) in zip(lines, numbered):
+            elements.append(
+                {"tag": "div", "text": plain(line), "extra": button(label, k, nonce)}
+            )
+        lines = lines[len(numbered) :]
+    if lines:
+        elements.append({"tag": "div", "text": plain("\n".join(lines).strip())})
+    nav = [
+        button(label, k, nonce, k in ("home", "models", "projects"))
+        for label, k in actions
+        if not k.isdigit()
+    ]
+    if nav:
+        elements.append({"tag": "hr"})
+    for i in range(0, len(nav), 3):
+        elements.append({"tag": "action", "actions": nav[i : i + 3]})
+    return {
+        "config": {
+            "wide_screen_mode": True,
+            "enable_forward": False,
+            "update_multi": True,
+        },
         "header": {"title": plain(title), "template": "blue"},
         "elements": elements,
     }
@@ -44,24 +63,134 @@ class Mobile:
         self.reset()
 
     def reset(self):
+        self.menu_tid = None
         self.options = {}
         self.nonce = None
         self.cursor = None
         self.history_tid = None
         self.history_buffer = ""
 
-    def menu(self, title, lines, options):
+    def menu(self, title, lines, options, home=False):
+        self.menu_tid = self.desk.tid
         self.nonce = secrets.token_hex(10)
         self.options = {key: action for label, key, action in options}
         actions = [(label, key) for label, key, action in options]
+        card = menu_card(title, lines, actions, self.nonce)
+        if home:
+            footer = lines[-2:]
+            card["elements"][:1] = [
+                {"tag": "div", "text": plain(lines[0])},
+                {"tag": "div", "text": plain(lines[1])},
+                {"tag": "hr"},
+                {"tag": "div", "text": plain("\n".join(lines[2:-2]))},
+            ]
+            card["elements"].append(
+                {"tag": "note", "elements": [plain("\n".join(footer))]}
+            )
         self.bot.write(
             to=self.bot.owner,
+            patch=self.bot.patching,
             text=title + "\n" + "\n".join(lines),
-            card=menu_card(title, lines, actions, self.nonce),
+            card=card,
         )
 
-    def show_projects(self):
-        self.display("projects", "", 0)
+    async def home(self, refresh=False, notice=""):
+        desk = self.desk
+        controls = desk.controls
+        tid = desk.tid
+        windows = await controls.quota(refresh)
+        if tid != desk.tid:
+            raise Problem("会话已切换，请重新发送 /home。")
+        item = desk.find(tid) or {}
+        status = "运行中" if desk.job else "空闲"
+        mode = (
+            "已归档"
+            if item.get("archived")
+            else ("工作区写入" if desk.write else "只读")
+        )
+        project = desk.project_name(item)
+        name = desk.name if item.get("named", True) else "未命名对话"
+        lines = [f"{project}  /  {name}", controls.summary(), *usage_lines(windows)]
+        if notice:
+            lines.append(notice)
+        lines.append("/projects 项目  ·  /threads 对话  ·  /history 历史")
+        lines.append("/model 模型  ·  /effort 强度  ·  /usage 额度")
+        options = [
+            ("项目", "projects", ("browse", "projects", "", 0)),
+            ("项目对话", "threads", ("browse", "threads", item.get("project", ""), 0)),
+            ("历史", "history", ("history",)),
+            ("模型", "models", ("models", 0)),
+            ("思考强度", "effort", ("efforts",)),
+            ("刷新额度", "usage", ("home", True)),
+        ]
+        self.menu(f"Codex  ·  {status}  /  {mode}", lines, options, home=True)
+
+    async def model_menu(self, page=0):
+        desk = self.desk
+        tid = desk.tid
+        choices = list((await desk.controls.load_models()).values())
+        if tid != desk.tid:
+            raise Problem("会话已变化，请重新选择。")
+        picked = desk.controls.selection()["model"]
+        last = (len(choices) - 1) // SIZE
+        page = min(page, last)
+        lines = []
+        options = []
+        for index, spec in enumerate(choices[page * SIZE : (page + 1) * SIZE], 1):
+            key = str(index)
+            selected = spec["id"] == picked
+            lines.append(f"{key}   {spec['label']}" + ("   ✓" if selected else ""))
+            options.append(
+                ("强度" if selected else "选择", key, ("efforts", spec["id"], tid))
+            )
+        lines.append("回复 /选 编号 继续选择思考强度。")
+        if page:
+            options.append(("上一页", "prev", ("models", page - 1)))
+        if page < last:
+            options.append(("下一页", "next", ("models", page + 1)))
+        options.extend(
+            [
+                ("跟随会话", "follow", ("apply", tid, None, None)),
+                ("首页", "home", ("home",)),
+            ]
+        )
+        self.menu(f"切换模型  ·  {page + 1}/{last + 1}", lines, options)
+
+    async def effort_menu(self, model=None, tid=None):
+        desk = self.desk
+        tid = tid or desk.tid
+        models = await desk.controls.load_models()
+        if desk.tid != tid:
+            raise Problem("会话已变化，请重新选择。")
+        selected = desk.controls.selection()
+        model = model or selected["model"]
+        if model not in models:
+            raise Problem("此会话模型不在当前列表，请用 /model 选择模型。")
+        spec = models[model]
+        lines = []
+        options = []
+        for index, level in enumerate(spec["levels"] or [None], 1):
+            key = str(index)
+            current = level == selected["effort"] and model == selected["model"]
+            hint = (
+                "  ✓" if current else ("  · 默认" if level == spec["default"] else "")
+            )
+            lines.append(f"{key}   {effort_name(level)}   {level or ''}{hint}")
+            options.append(("使用", key, ("apply", tid, model, level)))
+        lines.append("选定后仅用于本对话后续任务。回复 /选 编号 确认。")
+        options.extend(
+            [("返回模型", "models", ("models", 0)), ("首页", "home", ("home",))]
+        )
+        self.menu("思考强度  ·  " + spec["label"], lines, options)
+
+    async def apply(self, tid, model, effort):
+        desk = self.desk
+        if model:
+            await desk.controls.load_models()
+        desk.controls.apply(tid, model, effort)
+        await self.home(
+            notice="已选择，下次发送生效。" if model else "已恢复跟随会话。"
+        )
 
     async def browse(self, kind="projects", query="", page=0):
         await self.desk.catalog()
@@ -110,7 +239,17 @@ class Mobile:
         for i, (label, action) in enumerate(rows[page * SIZE : (page + 1) * SIZE], 1):
             key = str(i)
             lines.append(f"{key}  {label}")
-            options.append((key, key, action))
+            options.append(
+                (
+                    "进入"
+                    if kind == "projects"
+                    else "查看"
+                    if kind == "archive"
+                    else "切换",
+                    key,
+                    action,
+                )
+            )
         if not lines:
             lines.append("没有符合条件的对话。")
         if page:
@@ -126,38 +265,37 @@ class Mobile:
                     ("归档", "archive", ("browse", "archive", "", 0)),
                 ]
             )
+        options.append(("首页", "home", ("home",)))
         lines.append(
-            "\n点编号或回复 /选 1 · /next 下一页\n/projects 项目 · /threads 全部 · /archive 归档"
+            "\n回复 /选 编号 或点击按钮 · /home 首页\n/next 下一页 · /threads 全部 · /archive 归档"
         )
         self.menu(f"{heading}  {page + 1}/{last + 1}", lines, options)
 
     async def choose(self, key, nonce=None):
-        if nonce is not None and nonce != self.nonce:
-            raise Problem("卡片已失效，请发送 /projects。")
+        if self.menu_tid != self.desk.tid or (
+            nonce is not None and nonce != self.nonce
+        ):
+            raise Problem("卡片已失效，请发送 /home 重新打开。")
         action = self.options.get(key)
         if not action:
             raise Problem("没有这个选项，请发送 /projects 查看项目。")
-        if action[0] == "browse":
-            await self.browse(*action[1:])
-        elif action[0] == "history":
-            await self.history()
-        else:
-            self.desk.select(action[1])
+        kind, *params = action
+        if kind == "browse":
+            await self.browse(*params)
+        elif kind in ("history", "more"):
+            await self.history(kind == "more")
+        elif kind == "home":
+            await self.home(*params)
+        elif kind == "models":
+            await self.model_menu(*params)
+        elif kind == "efforts":
+            await self.effort_menu(*params)
+        elif kind == "apply":
+            await self.apply(*params)
+        elif kind == "use":
+            self.desk.select(params[0])
             self.reset()
-            entry = self.desk.find(action[1])
-            mode = "已归档，仅可浏览" if entry["archived"] else "可直接发送消息"
-            self.menu(
-                "当前对话 · " + self.desk.project_name(entry),
-                [
-                    entry["title"] if entry["named"] else "未命名对话",
-                    mode,
-                    "/history 查看历史 · /projects 返回项目",
-                ],
-                [
-                    ("查看历史", "history", ("history",)),
-                    ("返回项目", "projects", ("browse", "projects", "", 0)),
-                ],
-            )
+            await self.home(notice="已切换对话。")
 
     async def history(self, older=False):
         tid = self.desk.tid
@@ -190,12 +328,35 @@ class Mobile:
             if self.cursor or self.history_buffer
             else "\n\n已到最早记录"
         )
-        self.bot.reply(chunk + note)
+        options = [("首页", "home", ("home",))]
+        if self.cursor or self.history_buffer:
+            options.insert(0, ("继续阅读", "more", ("more",)))
+        self.menu("对话历史", [chunk + note], options)
 
     async def handle(self, text):
         cmd, _, arg = text.partition(" ")
         arg = arg.strip()
-        if cmd in ("/projects", "/menu", "/项目"):
+        if cmd in ("/home", "/menu", "/首页"):
+            await self.desk.catalog()
+            await self.home()
+        elif cmd in ("/usage", "/limits", "/额度"):
+            await self.home(refresh=True)
+        elif cmd in ("/model", "/模型"):
+            if arg == "auto":
+                await self.apply(self.desk.tid, None, None)
+            elif arg:
+                await self.effort_menu(arg)
+            else:
+                await self.model_menu()
+        elif cmd in ("/effort", "/强度", "/思考"):
+            if arg:
+                model = self.desk.controls.selection()["model"]
+                if not model:
+                    raise Problem("请先发送 /model 选择模型。")
+                await self.apply(self.desk.tid, model, arg)
+            else:
+                await self.effort_menu()
+        elif cmd in ("/projects", "/项目"):
             await self.browse()
         elif cmd in ("/threads", "/对话"):
             await self.browse("threads")
@@ -216,3 +377,38 @@ class Mobile:
         else:
             return False
         return True
+
+
+class LocalPanel:
+    """Render the same card locally, without a Feishu token, transport or callback state."""
+
+    owner = "local"
+    patching = False
+
+    def __init__(self, desk):
+        self.desk = desk
+        self.lock = asyncio.Lock()
+        self.mobile = Mobile(self)
+        self.output = None
+
+    def write(self, **frame):
+        self.output = frame["card"]
+
+    async def render(self, key, nonce, confirm):
+        self.output = None
+        if key is None:
+            await self.mobile.home()
+        else:
+            if (
+                not nonce
+                or nonce != self.mobile.nonce
+                or self.mobile.menu_tid != self.desk.tid
+            ):
+                raise Problem("面板已过期，请重新打开。")
+            action = self.mobile.options.get(key)
+            if action and action[0] == "use" and self.desk.bot.owner and not confirm:
+                return {"confirm": True}
+            await self.mobile.choose(key, nonce)
+            if action and action[0] == "apply":
+                self.desk.bot.mobile.reset()
+        return {"card": self.output}

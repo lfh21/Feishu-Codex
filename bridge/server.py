@@ -11,8 +11,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr
 
 from .codex import Problem, Rpc, Task, messages, unfinished
+from .controls import Controls
 from .feishu import QUICK, Feishu
 from .library import library, page_of_turns
+from .mobile import LocalPanel
 
 
 class Desk:
@@ -20,6 +22,7 @@ class Desk:
         self.cwd, self.tid = cwd, tid
         self.name = "尚未选择对话"
         self.job = self.runner = self.rpc = None
+        self.controls = Controls(self)
         self.bot = Feishu(self)
         self.error = ""
         self.write = False
@@ -94,7 +97,13 @@ class Desk:
         if not self.cwd.is_dir():
             raise Problem("此会话的原工作目录不可用，无法发送。")
         self.error = ""
-        self.job = Task(self.tid, text.strip(), source, self.write)
+        self.job = Task(
+            self.tid,
+            text.strip(),
+            source,
+            self.write,
+            self.controls.turn_args(self.tid),
+        )
         self.runner = asyncio.create_task(self.run(self.job, self.bot.owner))
 
     async def run(self, job, owner):
@@ -142,6 +151,12 @@ class Move(BaseModel):
     project: str
 
 
+class PanelAction(BaseModel):
+    nonce: str | None = None
+    key: str | None = None
+    confirm: bool = False
+
+
 class Settings(BaseModel):
     confirm: bool = False
     thread: str
@@ -149,6 +164,8 @@ class Settings(BaseModel):
 
 
 def make_app(desk, port):
+    preview = LocalPanel(desk)
+
     @asynccontextmanager
     async def lifespan(_):
         yield
@@ -210,6 +227,8 @@ def make_app(desk, port):
             "thread": desk.tid,
             "cwd": str(desk.cwd),
             "write": desk.write,
+            "selection": desk.controls.selection(),
+            "modelLabel": desk.controls.summary(),
             "error": desk.error,
             "job": {"source": job.source, "preview": job.preview, "text": job.prompt}
             if job
@@ -218,6 +237,13 @@ def make_app(desk, port):
             "bound": bool(bot.owner),
             "warning": bot.warning,
         }
+
+    @app.post("/api/panel")
+    async def panel(body: PanelAction):
+        if not desk.rpc:
+            raise Problem("请先加载工作台。")
+        async with preview.lock:
+            return await preview.render(body.key, body.nonce, body.confirm)
 
     @app.get("/api/messages")
     async def read(cursor: str | None = None):

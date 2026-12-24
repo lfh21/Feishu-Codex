@@ -182,7 +182,8 @@ async def history(rpc, tid, limit=12):
 
 
 class Task:
-    def __init__(self, tid, prompt, source, write=False):
+    def __init__(self, tid, prompt, source, write=False, options=None):
+        self.options = options or {}
         self.tid, self.prompt, self.source = tid, prompt, source
         self.write = write
         self.preview = ""
@@ -206,6 +207,11 @@ class Task:
                 "thread/resume",
                 threadId=self.tid,
                 excludeTurns=True,
+                **(
+                    {"model": self.options["model"]}
+                    if self.options.get("model")
+                    else {}
+                ),
                 sandbox="workspace-write" if self.write else "read-only",
                 approvalPolicy="on-request",
             )
@@ -224,6 +230,7 @@ class Task:
                 "turn/start",
                 threadId=self.tid,
                 input=[{"type": "text", "text": self.prompt}],
+                **self.options,
             )
             self.turn = response["turn"]["id"]
             if self.stopped:
