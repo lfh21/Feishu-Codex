@@ -19,6 +19,7 @@ class Feishu:
         self.owner = self.code = None
         self.expiry = self.tries = 0
         self.seen = {}
+        self.last_click = None
         self.child = self.reader = None
         self.warning = ""
 
@@ -46,6 +47,7 @@ class Feishu:
 
     def unbind(self):
         self.mobile.reset()
+        self.last_click = None
         self.owner = self.code = None
         if self.desk.remote_write:
             self.desk.set_mode(False)
@@ -101,7 +103,10 @@ class Feishu:
         choice = evt.get("kind") == "choice"
         if choice:
             text = "/button"
-        sent = int(evt["at"]) / 1000
+        # Message create_time is in milliseconds. The v2 card callback header
+        # can use microseconds. Normalize before checking age and binding time.
+        stamp = int(evt["at"])
+        sent = stamp / (1_000_000 if choice and stamp >= 10**15 else 1_000)
         if not uid or not text or not mid or abs(now - sent) > 300:
             return
         self.seen = {m: t for m, t in self.seen.items() if now - t < 610}
@@ -138,13 +143,19 @@ class Feishu:
         self.patching = choice
         try:
             if choice:
+                self.last_click = time.strftime("%H:%M:%S", time.localtime(now))
                 await self.mobile.choose(evt["key"], evt["nonce"])
             elif text.startswith("/") and await self.mobile.handle(text):
                 return
             elif text == "/status":
+                callback = (
+                    f"最近收到卡片点击 · {self.last_click}（电脑时间）"
+                    if self.last_click
+                    else "本次绑定尚未收到卡片点击。若已点击，请检查回调配置 card.action.trigger。"
+                )
                 self.reply(
                     f"{desk.project_name(desk.find(desk.tid) or {})} / {desk.name} · {'运行中' if desk.job else '空闲'} · "
-                    f"{'允许工作区写入' if desk.write else '只读沙箱'}\n{desk.controls.summary()}\n/home 打开控制面板"
+                    f"{'允许工作区写入' if desk.write else '只读沙箱'}\n{desk.controls.summary()}\n{callback}\n/home 打开控制面板"
                 )
             elif text == "/stop":
                 if not desk.job or desk.job.source != "飞书":

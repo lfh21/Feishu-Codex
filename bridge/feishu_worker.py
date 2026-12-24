@@ -56,6 +56,9 @@ def clicked(data):
             nonce=values["menu"],
             key=values["choice"],
         )
+        return P2CardActionTriggerResponse(
+            {"toast": {"type": "info", "content": "已收到点击"}}
+        )
     return P2CardActionTriggerResponse({})
 
 
